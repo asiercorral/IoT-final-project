@@ -2,7 +2,8 @@
 
 One file, ``data/plantpulse.db``, with one table: a row per reading and a
 column per sensor, the same keys as the telemetry payload. The MQTT
-subscriber (T-22) fills it; the web API (T-28) and Grafana (T-31) read it.
+subscriber (T-22, ``plantpulse/subscriber.py``) fills it with
+``insert_reading``; the web API (T-28) and Grafana (T-31) only read it.
 
 Run on the Pi to create the database (safe to repeat, existing rows stay):
 
@@ -43,6 +44,30 @@ def init_db(path=config.DB_PATH):
     with closing(connect(path)) as conn:
         conn.execute(SCHEMA)
         conn.commit()
+
+
+SENSOR_COLUMNS = ("temperature_c", "humidity_pct", "soil_moisture_raw", "light_pct")
+
+INSERT = (
+    "INSERT OR IGNORE INTO readings (device_id, timestamp, "
+    + ", ".join(SENSOR_COLUMNS)
+    + ") VALUES (?, ?, ?, ?, ?, ?)"
+)
+
+
+def insert_reading(conn, reading):
+    """Store one reading in the telemetry format; False if it was already stored.
+
+    ``reading`` is {"device_id", "timestamp", "sensors": {...}} as built by
+    ``acquisition.build_reading``. A missing sensor value becomes NULL.
+    """
+    values = reading["sensors"]
+    cursor = conn.execute(
+        INSERT,
+        (reading["device_id"], reading["timestamp"], *(values.get(c) for c in SENSOR_COLUMNS)),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
 
 
 def count_readings(path=config.DB_PATH):
