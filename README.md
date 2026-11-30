@@ -111,6 +111,19 @@ Mosquitto runs on the Pi and every program connects to it. Programs on the Pi us
 
 Telemetry is not retained: every reading is a new message and the storage subscriber keeps it. State and status are retained, so a program that starts later gets the current value at once.
 
+The telemetry payload is the one in [Interfaces](#interfaces) without `status_code`: the acquisition program only reads sensors, and the state with its status code travels on the state topic.
+
+Run the acquisition loop on the Pi (T-15, T-20). It appends every reading to `data/readings.csv` and publishes it:
+
+```bash
+python -m plantpulse.acquisition                  # every 5 min, CSV + MQTT, until stopped
+python -m plantpulse.acquisition --interval 10    # short interval for a demo
+python -m plantpulse.acquisition --once           # one reading, then exit
+python -m plantpulse.acquisition --no-mqtt        # CSV only, no broker needed
+```
+
+If the broker is down, readings still go to the CSV; the program reconnects by itself and sends the queued readings when the broker is back.
+
 Install on the Pi (once):
 
 ```bash
