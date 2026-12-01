@@ -157,6 +157,19 @@ python -m plantpulse.storage                        # creates data/plantpulse.db
 sqlite3 data/plantpulse.db ".schema readings"       # shows the table
 ```
 
+### Storing every reading (T-22)
+
+`plantpulse/subscriber.py` follows the telemetry topic and writes each reading to the database; it creates the table itself if needed. Run it on the Pi next to the acquisition loop:
+
+```bash
+python -m plantpulse.subscriber                                              # until stopped
+sqlite3 data/plantpulse.db "SELECT * FROM readings ORDER BY timestamp DESC LIMIT 5"   # newest rows
+```
+
+- **Nothing lost on a short stop:** it subscribes with QoS 1 and a persistent session, so Mosquitto keeps the readings that arrive while it is down and delivers them when it starts again.
+- **Clean data:** a message that is not JSON or has no timestamp is skipped with a warning; a sensor value out of its valid range is stored as `NULL`; a reading delivered twice is stored once.
+- **Older readings** taken before the subscriber ran are only in the CSV. Import them once with `python scripts/fill_demo_db.py --from-csv data/readings.csv`.
+
 ## Grafana (T-31)
 
 The teacher's dashboard, **PlantPulse – plant readings**, shows the current value and the history of the four readings from `data/plantpulse.db`, read-only. Install it on the Pi with `bash scripts/setup_grafana.sh` and open `http://<pi-address>:3000/`. Details, panels and troubleshooting: [config/grafana/README.md](config/grafana/README.md).
