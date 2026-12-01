@@ -1,21 +1,27 @@
 """Acquisition loop: read the sensors on a fixed interval, timestamp each
-reading and append it to a local CSV file.
+reading, append it to a local CSV file and publish it over MQTT (T-20).
 
 Run on the Pi:
 
     python -m plantpulse.acquisition                 # every 5 min, until stopped
     python -m plantpulse.acquisition --interval 10   # short demo interval
     python -m plantpulse.acquisition --once          # one reading, then exit
+    python -m plantpulse.acquisition --no-mqtt       # CSV only, no broker needed
 
-Missing values are written as empty cells, never as zero. Publishing each
-reading over MQTT comes in Sprint 2; ``build_reading`` already returns it in
-the telemetry payload format.
+Missing values are written as empty cells in the CSV and as null in the JSON,
+never as zero. Each reading goes to ``TOPIC_TELEMETRY`` (QoS 1, not
+retained). ``TOPIC_STATUS`` says ``online`` while the program runs and
+``offline`` when it stops or vanishes (MQTT last will), as in Lab 5.
+
+The CSV is always written first: if the broker is down the loop keeps
+recording, paho reconnects by itself and sends the queued readings later.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import logging
 import os
 import signal
@@ -23,7 +29,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from plantpulse import config, sensors
+from plantpulse import config, sensors, state
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +38,11 @@ CSV_FIELDS = ["timestamp", "time_local", *SENSOR_KEYS]
 
 
 def build_reading(values, timestamp, device_id=config.DEVICE_ID):
-    """One reading in the telemetry payload format (the rule engine adds the status)."""
+    """One reading in the telemetry payload format (report section 7.2).
+
+    The report's ``status_code`` is not part of it: the rule engine decides
+    the state and publishes it on ``TOPIC_STATE``.
+    """
     return {
         "device_id": device_id,
         "timestamp": int(timestamp),
@@ -93,11 +103,82 @@ class CsvStore:
             os.fsync(f.fileno())
 
 
-def acquire_once(store, sensor_source=None, clock=time.time):
-    """Read every sensor once, timestamp the result, store it and return it."""
+class MqttPublisher:
+    """Publishes readings and the online/offline status over MQTT.
+
+    ``client`` is a paho-mqtt v2 client (``state.make_client``). The
+    connection is made in paho's background thread, which keeps retrying
+    while the broker is unreachable, so the acquisition loop never waits.
+    """
+
+    def __init__(self, client, host=config.MQTT_HOST, port=config.MQTT_PORT):
+        self.client = client
+        self.host = host
+        self.port = port
+        self._closing = False
+        # Sent by the broker if this program vanishes (power cut, kill -9).
+        client.will_set(config.TOPIC_STATUS, "offline", qos=1, retain=True)
+        client.on_connect = self._on_connect
+        client.on_disconnect = self._on_disconnect
+
+    def start(self):
+        self.client.connect_async(self.host, self.port, keepalive=30)
+        self.client.loop_start()
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            log.warning("MQTT broker refused the connection: %s", reason_code)
+            return
+        # Again on every reconnect: the last will may have set "offline".
+        client.publish(config.TOPIC_STATUS, "online", qos=1, retain=True)
+        log.info("connected to MQTT broker %s:%d", self.host, self.port)
+
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties):
+        if self._closing:
+            return
+        log.warning("lost the MQTT broker (%s); readings are queued until it is back", reason_code)
+
+    def publish(self, reading):
+        """Send one reading. QoS 1: if the broker is away, paho keeps it and resends."""
+        info = self.client.publish(config.TOPIC_TELEMETRY, json.dumps(reading), qos=1)
+        if info.rc != 0:
+            log.warning("MQTT broker not reachable; reading queued (rc=%s)", info.rc)
+
+    def close(self):
+        """Say offline on purpose, then disconnect."""
+        self._closing = True
+        try:
+            if self.client.is_connected():
+                info = self.client.publish(config.TOPIC_STATUS, "offline", qos=1, retain=True)
+                info.wait_for_publish(timeout=5)
+        except Exception:
+            log.exception("could not publish the offline status")
+        finally:
+            self.client.loop_stop()
+            self.client.disconnect()
+
+
+def make_publisher(host=config.MQTT_HOST, port=config.MQTT_PORT):
+    """Create and start the MQTT publisher; ImportError if paho-mqtt is missing."""
+    client = state.make_client(f"{config.DEVICE_ID}-acquisition")
+    publisher = MqttPublisher(client, host, port)
+    publisher.start()
+    return publisher
+
+
+def acquire_once(store, sensor_source=None, clock=time.time, publisher=None):
+    """Read every sensor once, timestamp the result, store it, publish it and return it.
+
+    The CSV comes first, so a reading is kept even if publishing fails.
+    """
     timestamp = clock()
     reading = build_reading(sensors.read_all(sensor_source), timestamp)
     store.append(reading)
+    if publisher is not None:
+        try:
+            publisher.publish(reading)
+        except Exception:
+            log.exception("could not publish the reading; it is in the CSV")
     return reading
 
 
@@ -109,6 +190,7 @@ def run(
     clock=time.time,
     monotonic=time.monotonic,
     sleep=time.sleep,
+    publisher=None,
 ):
     """Take a reading every ``interval`` seconds; ``cycles=None`` runs forever.
 
@@ -119,7 +201,7 @@ def run(
     done = 0
     while cycles is None or done < cycles:
         try:
-            reading = acquire_once(store, sensor_source, clock)
+            reading = acquire_once(store, sensor_source, clock, publisher)
             missing = [key for key, value in reading["sensors"].items() if value is None]
             log.info(
                 "reading stored: %s%s",
@@ -149,7 +231,8 @@ def _stop(signum, frame):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m plantpulse.acquisition",
-        description="Read the PlantPulse sensors on a fixed interval and store them in a CSV file.",
+        description="Read the PlantPulse sensors on a fixed interval, store them in a CSV file "
+        "and publish them over MQTT.",
     )
     parser.add_argument(
         "--interval",
@@ -164,6 +247,9 @@ def main(argv=None):
         help="file to append readings to (default: %(default)s)",
     )
     parser.add_argument("--once", action="store_true", help="take one reading and exit")
+    parser.add_argument("--no-mqtt", action="store_true", help="only write the CSV, do not publish")
+    parser.add_argument("--host", default=config.MQTT_HOST, help="MQTT broker (default: %(default)s)")
+    parser.add_argument("--port", type=int, default=config.MQTT_PORT, help="(default: %(default)s)")
     args = parser.parse_args(argv)
     if args.interval <= 0:
         parser.error("--interval must be a positive number of seconds")
@@ -180,12 +266,41 @@ def main(argv=None):
     except ValueError as exc:
         parser.exit(1, f"{exc}\n")
 
+    publisher = None
+    if not args.no_mqtt:
+        try:
+            publisher = make_publisher(args.host, args.port)
+        except ImportError as exc:
+            parser.exit(
+                1,
+                f"paho-mqtt not found ({exc}). Run: pip install -r requirements.txt, "
+                "or use --no-mqtt for CSV only.\n",
+            )
+
     store = CsvStore(args.csv)
-    log.info("reading every %d s into %s", args.interval, store.path)
+    log.info(
+        "reading every %d s into %s%s",
+        args.interval,
+        store.path,
+        "" if publisher is None else f" and {config.TOPIC_TELEMETRY}",
+    )
     try:
-        run(store, sensor_source, args.interval, cycles=1 if args.once else None)
+        if publisher is not None and args.once:
+            # One reading only: give the connection a moment so it is sent now.
+            _wait_connected(publisher.client, timeout=5)
+        run(store, sensor_source, args.interval, cycles=1 if args.once else None,
+            publisher=publisher)
     except KeyboardInterrupt:
         log.info("stopped")
+    finally:
+        if publisher is not None:
+            publisher.close()
+
+
+def _wait_connected(client, timeout, sleep=time.sleep):
+    deadline = time.monotonic() + timeout
+    while not client.is_connected() and time.monotonic() < deadline:
+        sleep(0.1)
 
 
 if __name__ == "__main__":
