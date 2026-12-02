@@ -2,8 +2,14 @@
 // the local API. Plain JavaScript and SVG, no libraries, so it works offline.
 "use strict";
 
-const STATUS_REFRESH_MS = 60 * 1000;
-const HISTORY_REFRESH_MS = 5 * 60 * 1000;
+// Refresh as often as the Pi measures (PLANTPULSE_READ_INTERVAL_S), within limits
+const REFRESH_MIN_MS = 10 * 1000;
+const STATUS_REFRESH_MAX_MS = 60 * 1000;
+const HISTORY_REFRESH_MAX_MS = 5 * 60 * 1000;
+// Lines break only after this long without readings, as in Grafana, so older
+// readings taken at a slower interval still draw as a line
+const MIN_GAP_S = 15 * 60;
+let readIntervalS = 300; // updated from the API
 
 // Same headings as the LCD and the printed legend card
 const STATES = {
@@ -132,6 +138,7 @@ function showForecast(f) {
 async function loadStatus() {
   try {
     const s = await getJSON("/api/status");
+    if (s.interval_s) readIntervalS = s.interval_s;
     showState(s);
     showReadings(s);
     showForecast(s.forecast);
@@ -196,8 +203,8 @@ function drawChart() {
 
   const withData = h.readings.length > 0;
   $("chart-note").textContent = withData
-    ? h.readings.length + " readings, every " + Math.round(h.interval_s / 60) +
-      " min. Gaps mean the Pi or a sensor was not measuring."
+    ? h.readings.length + " readings, every " + duration(h.interval_s) +
+      ". Gaps mean the Pi or a sensor was not measuring."
     : "";
   if (!withData) {
     root.append(el("p", { class: "empty" }, "No readings stored for this period yet."));
@@ -211,7 +218,7 @@ function drawChart() {
   const height = SENSORS.length * panelH + axisH - gapH;
   const plotW = width - m.left - m.right;
   const x = (t) => m.left + ((t - h.from) / (h.to - h.from)) * plotW;
-  const maxGap = 3 * h.interval_s;
+  const maxGap = Math.max(3 * h.interval_s, MIN_GAP_S);
 
   const root_svg = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}` });
   const ticks = timeTicks(h.from, h.to, h.hours);
@@ -328,9 +335,14 @@ function showPoint(index) {
   tip.style.left = Math.max(4, left) + "px";
 }
 
+function duration(seconds) {
+  return seconds < 120 ? seconds + " s" : Math.round(seconds / 60) + " min";
+}
+
 async function loadHistory() {
   try {
     chart.data = await getJSON("/api/history?hours=" + chart.hours);
+    readIntervalS = chart.data.interval_s;
   } catch (err) {
     chart.data = null;
     $("chart").replaceChildren(el("p", { class: "empty" }, "Cannot load the history: " + err.message));
@@ -373,7 +385,17 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(drawChart, 150);
 });
 
-loadStatus();
-loadHistory();
-setInterval(loadStatus, STATUS_REFRESH_MS);
-setInterval(loadHistory, HISTORY_REFRESH_MS);
+// Load now, then again after one reading interval (between the limits above)
+function repeat(load, maxMs) {
+  const tick = async () => {
+    try {
+      await load();
+    } finally {
+      setTimeout(tick, Math.min(maxMs, Math.max(REFRESH_MIN_MS, readIntervalS * 1000)));
+    }
+  };
+  tick();
+}
+
+repeat(loadStatus, STATUS_REFRESH_MAX_MS);
+repeat(loadHistory, HISTORY_REFRESH_MAX_MS);

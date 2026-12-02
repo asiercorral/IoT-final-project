@@ -178,8 +178,9 @@ sqlite3 data/plantpulse.db "SELECT COUNT(*), datetime(MAX(timestamp), 'unixepoch
 ## 5. Demo recipes
 
 **Faster readings.** Add `PLANTPULSE_READ_INTERVAL_S=10` to `.env` and run
-`sudo systemctl restart plantpulse.target`: a reading every 10 s, and the
-state follows. Remove the line and restart again after the demo.
+`sudo systemctl restart plantpulse.target`: a reading every 10 s, the state
+follows, and the web page refreshes every 10 s too.
+Remove the line and restart again after the demo.
 
 **Show each LCD screen.** The rule engine publishes the real state every
 cycle, so stop it first:

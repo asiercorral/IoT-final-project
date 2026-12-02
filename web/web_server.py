@@ -65,6 +65,7 @@ def create_app(
             "device_id": config.DEVICE_ID,
             "plant": plant["name"],
             "generated_at": int(now),
+            "interval_s": config.READ_INTERVAL_S,
             **data.describe_state(listener.message, now),
             "readings": None,
             "faulty_sensors": data.faulty_sensors(reading),
