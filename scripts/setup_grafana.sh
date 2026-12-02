@@ -29,13 +29,11 @@ fi
 sudo apt-get install -y acl >/dev/null   # setfacl, for step 4
 
 echo "== 2/5 SQLite plugin ($PLUGIN)"
-# Newer Grafana packages may only ship "grafana cli", without the grafana-cli wrapper
+# grafana-cli is deprecated and fails on Grafana 13 ("Could not find config
+# defaults"); "grafana cli" needs the paths of the Debian package spelled out.
 gcli() {
-    if command -v grafana-cli >/dev/null 2>&1; then
-        sudo grafana-cli "$@"
-    else
-        sudo grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini "$@"
-    fi
+    sudo grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+        --pluginsDir /var/lib/grafana/plugins "$@"
 }
 if gcli plugins ls 2>/dev/null | grep -q "$PLUGIN"; then
     echo "already installed"

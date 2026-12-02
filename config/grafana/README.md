@@ -67,6 +67,6 @@ update `dashboards/plantpulse.json` to match:
 - **"No data" everywhere**: the database is empty, or Grafana cannot read it.
   Check with `sudo -u grafana sqlite3 data/plantpulse.db "SELECT COUNT(*) FROM readings"`
   (needs `sudo apt install sqlite3`); if it fails, run the setup script again.
-- **"Data source not found" or plugin errors**: `sudo grafana-cli plugins ls` (or `sudo grafana cli plugins ls`)
+- **"Data source not found" or plugin errors**: `sudo grafana cli --homepath /usr/share/grafana --pluginsDir /var/lib/grafana/plugins plugins ls`
   must list `frser-sqlite-datasource`; then `sudo systemctl restart grafana-server`.
 - Logs: `sudo journalctl -u grafana-server -n 50`.
