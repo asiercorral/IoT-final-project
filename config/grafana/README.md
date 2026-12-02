@@ -15,7 +15,13 @@ From the repository root, as the user that owns it:
 The script installs Grafana from the official APT repository and the SQLite
 plugin, copies the two provisioning files with this repository's path, lets
 the `grafana` user read the database and the dashboard, and starts
-`grafana-server`. It can be run again safely.
+`grafana-server`, waiting until it answers (the first start takes a minute or
+two on a Pi). It can be run again safely.
+
+Grafana's systemd service hides `/home` from Grafana (`ProtectHome=true`), and
+the repository lives there, so the script adds
+`/etc/systemd/system/grafana-server.service.d/plantpulse.conf` with
+`ProtectHome=read-only`.
 
 Open `http://<pi-address>:3000/` from a laptop on the same network (`hostname -I`
 gives the address). The first login is `admin` / `admin`; Grafana then asks
@@ -67,6 +73,6 @@ update `dashboards/plantpulse.json` to match:
 - **"No data" everywhere**: the database is empty, or Grafana cannot read it.
   Check with `sudo -u grafana sqlite3 data/plantpulse.db "SELECT COUNT(*) FROM readings"`
   (needs `sudo apt install sqlite3`); if it fails, run the setup script again.
-- **"Data source not found" or plugin errors**: `sudo grafana-cli plugins ls` (or `sudo grafana cli plugins ls`)
+- **"Data source not found" or plugin errors**: `sudo grafana cli --homepath /usr/share/grafana --pluginsDir /var/lib/grafana/plugins plugins ls`
   must list `frser-sqlite-datasource`; then `sudo systemctl restart grafana-server`.
 - Logs: `sudo journalctl -u grafana-server -n 50`.

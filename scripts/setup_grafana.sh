@@ -29,19 +29,20 @@ fi
 sudo apt-get install -y acl >/dev/null   # setfacl, for step 4
 
 echo "== 2/5 SQLite plugin ($PLUGIN)"
-# Newer Grafana packages may only ship "grafana cli", without the grafana-cli wrapper
+# grafana-cli is deprecated and fails on Grafana 13 ("Could not find config
+# defaults"); "grafana cli" needs the paths of the Debian package spelled out.
 gcli() {
-    if command -v grafana-cli >/dev/null 2>&1; then
-        sudo grafana-cli "$@"
-    else
-        sudo grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini "$@"
-    fi
+    sudo grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+        --pluginsDir /var/lib/grafana/plugins "$@"
 }
 if gcli plugins ls 2>/dev/null | grep -q "$PLUGIN"; then
     echo "already installed"
 else
     gcli plugins install "$PLUGIN"
 fi
+# "sudo grafana cli" leaves root-owned files; Grafana must write there itself
+# (it installs and updates its own plugins at start-up).
+sudo chown -R grafana:grafana /var/lib/grafana/plugins
 
 echo "== 3/5 Data source and dashboard provisioning"
 for kind in datasources dashboards; do
@@ -64,12 +65,32 @@ sudo setfacl -m u:grafana:rx "$REPO/data" "$REPO/config" "$REPO/config/grafana" 
 sudo setfacl -m u:grafana:r "$DB" "$REPO/config/grafana/dashboards/"*.json
 # New files in data/ (the SQLite journal) are readable by grafana too
 sudo setfacl -d -m u:grafana:r "$REPO/data"
+# Grafana's systemd unit sets ProtectHome=true, which hides /home from it
+# whatever the permissions. Read-only access is all it needs.
+sudo mkdir -p /etc/systemd/system/grafana-server.service.d
+printf '[Service]\n# PlantPulse: the database and dashboard are in the home folder\nProtectHome=read-only\n' \
+    | sudo tee /etc/systemd/system/grafana-server.service.d/plantpulse.conf >/dev/null
+sudo systemctl daemon-reload
 
 echo "== 5/5 Start Grafana"
 sudo systemctl enable grafana-server >/dev/null 2>&1
 sudo systemctl restart grafana-server
 
-address="$(hostname -I | awk '{print $1}')"
+# The first start sets up Grafana's own database and takes a while on a Pi.
+echo -n "waiting for Grafana to answer on port 3000"
+for _ in $(seq 60); do
+    if curl -sf http://localhost:3000/api/health >/dev/null; then
+        address="$(hostname -I | awk '{print $1}')"
+        echo
+        echo
+        echo "Grafana is ready: open http://${address}:3000/ (first login admin / admin),"
+        echo "then Dashboards > PlantPulse > PlantPulse – plant readings."
+        exit 0
+    fi
+    echo -n "."
+    sleep 5
+done
 echo
-echo "Grafana is starting: open http://${address}:3000/ (first login admin / admin),"
-echo "then Dashboards > PlantPulse > PlantPulse – plant readings."
+echo "Grafana did not answer within 5 minutes. Its last errors:"
+sudo journalctl -u grafana-server -n 80 --no-pager | grep -iE "error|fail" | tail -10
+exit 1
