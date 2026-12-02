@@ -1,0 +1,9 @@
+# All PlantPulse programs (T-36). "systemctl start|stop|restart plantpulse.target"
+# acts on every one of them. Installed by scripts/install_services.sh.
+[Unit]
+Description=PlantPulse: every program of the plant monitor
+Wants=mosquitto.service
+After=mosquitto.service
+
+[Install]
+WantedBy=multi-user.target

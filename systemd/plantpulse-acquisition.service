@@ -1,0 +1,21 @@
+# acquisition: read the sensors every 5 min, CSV + MQTT telemetry (T-15, T-20)
+# Template: scripts/install_services.sh fills in __USER__, __REPO__ and __PYTHON__.
+[Unit]
+Description=PlantPulse acquisition: read the sensors every 5 min, CSV + MQTT telemetry (T-15, T-20)
+PartOf=plantpulse.target
+After=network.target mosquitto.service time-sync.target
+Wants=mosquitto.service
+# Keep retrying for ever: never give up after a few quick failures
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__PYTHON__ -m plantpulse.acquisition
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=plantpulse.target

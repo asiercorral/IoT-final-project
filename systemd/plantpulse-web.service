@@ -1,0 +1,21 @@
+# web page and REST API on port 5000 (T-27 to T-30)
+# Template: scripts/install_services.sh fills in __USER__, __REPO__ and __PYTHON__.
+[Unit]
+Description=PlantPulse web page and REST API on port 5000 (T-27 to T-30)
+PartOf=plantpulse.target
+After=network.target mosquitto.service
+Wants=mosquitto.service
+# Keep retrying for ever: never give up after a few quick failures
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__PYTHON__ web/web_server.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=plantpulse.target
