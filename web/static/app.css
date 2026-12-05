@@ -169,6 +169,12 @@ main > section { margin-bottom: 32px; }
   border: 1.5px solid var(--axis);
 }
 .cells span.on { background: var(--tone); border-color: var(--tone); }
+/* FAULT: the bar blinks like the LCD, 0.5 s on and 0.5 s off */
+.cells.blink span { animation: cells-blink 1s steps(1, end) infinite; }
+@keyframes cells-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .cells.blink span { animation: none; }
+}
 
 .reason { font-size: 1.1rem; font-weight: 600; margin: 16px 0 6px; }
 .explanation { color: var(--ink-2); margin: 0; }

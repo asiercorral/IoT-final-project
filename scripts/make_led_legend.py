@@ -46,7 +46,7 @@ ROWS = [
      "Something is starting to change. Today, touch the soil and look at the leaves."),
     ("ATTENTION", "The plant needs help",
      "Tell your teacher now. The class web page explains why."),
-    ("FAULT", "Sensor problem",
+    ("FAULT", "Sensor problem (the bar blinks)",
      "The screen cannot tell how the plant is. Tell your teacher."),
 ]
 

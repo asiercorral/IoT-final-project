@@ -61,6 +61,7 @@ Full API description (OpenAPI): [docs/openapi.yaml](../docs/openapi.yaml)
                "humidity_pct": 67.8, "soil_moisture_raw": 1432, "soil_pct": 70.2, "light_pct": 44.4},
   "faulty_sensors": [],
   "screen_cells": 5,
+  "screen_blink": false,
   "forecast": {"status": "fresh", "source_name": "Open-Meteo", "age_h": 0.4, "rain_mm": 0.5,
                "window_h": 6, "used": false, "why": "0.5 mm of rain expected ..."}
 }
