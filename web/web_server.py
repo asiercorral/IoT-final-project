@@ -30,7 +30,7 @@ from flask import Flask, Response, jsonify, render_template, request
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from plantpulse import config  # noqa: E402
-from plantpulse.led_service import BAR_CELLS, PATTERNS  # noqa: E402
+from plantpulse.led_service import BAR_CELLS, BLINKING, PATTERNS  # noqa: E402
 from plantpulse.profile import load_profile  # noqa: E402
 from plantpulse.rule_engine import SENSOR_KEYS  # noqa: E402
 from web import data  # noqa: E402
@@ -72,8 +72,11 @@ def create_app(
             "forecast": data.forecast_used(now, forecast_cache or config.FORECAST_CACHE, plant),
         }
         # The same bar the LCD shows, so the page matches the printed legend.
-        body["screen_cells"] = PATTERNS.get(body["state"], 0)
+        # A FAULT blinks the full bar (T-39).
+        blinking = body["state"] in BLINKING
+        body["screen_cells"] = BAR_CELLS if blinking else PATTERNS.get(body["state"], 0)
         body["screen_cells_total"] = BAR_CELLS
+        body["screen_blink"] = blinking
         if reading is not None:
             body["readings"] = {**reading, "age_s": max(int(now - reading["timestamp"]), 0)}
         return jsonify(body)

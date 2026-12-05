@@ -13,13 +13,18 @@ on the second.
     CHECK      Check the plant    5 cells
     ATTENTION  Plant needs help   10 cells
 
-A FAULT says "Sensor problem". An unreadable message or one without a
+    FAULT      Sensor problem     10 cells, blinking (T-39)
+
+A FAULT (a sensor unplugged or giving impossible values, or no recent
+reading) is the only screen that moves: the full bar is on for half a
+second, then off for half a second, so it stands out from the three steady
+patterns even from across the room. An unreadable message or one without a
 state says "No plant state", so missing data is never shown as All good.
 
 Run on the Pi:
 
     python -m plantpulse.led_service           # follow the state over MQTT
-    python -m plantpulse.led_service --demo    # cycle the three screens, no MQTT
+    python -m plantpulse.led_service --demo    # cycle the four screens, no MQTT
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ import itertools
 import json
 import logging
 import signal
+import threading
 import time
 
 from plantpulse import config, lcd, state
@@ -47,13 +53,19 @@ HEADINGS = {
     "CHECK": "Check the plant",
     "ATTENTION": "Plant needs help",
 }
-FAULT_SCREEN = ("Sensor problem", "Tell the teacher")
+# FAULT: the full bar blinks, BLINK_S on and BLINK_S off.
+FAULT_SCREEN = ("Sensor problem", lcd.bar(BAR_CELLS, BAR_CELLS))
+BLINKING = {"FAULT"}
+BLINK_S = 0.5
 UNKNOWN_SCREEN = ("No plant state", "Tell the teacher")
 STARTING_SCREEN = ("PlantPulse", "Starting...")
 
 
 def screen_for(name):
-    """The two rows shown for one state (one of ``state.STATES`` or None)."""
+    """The two rows shown for one state (one of ``state.STATES`` or None).
+
+    For a blinking state this is the screen with the bar on.
+    """
     if name in PATTERNS:
         return HEADINGS[name], lcd.bar(PATTERNS[name], BAR_CELLS)
     if name == "FAULT":
@@ -62,23 +74,43 @@ def screen_for(name):
 
 
 class LedService:
-    """Turns state messages into screens."""
+    """Turns state messages into screens.
+
+    ``show`` runs in the MQTT thread and ``blink`` in the main thread, so a
+    lock keeps their writes to the screen from mixing.
+    """
 
     def __init__(self, display):
         self.display = display
         self.current = None
+        self.bar_on = True
+        self._lock = threading.Lock()
 
     def show(self, new_state):
         """Show one state (one of ``state.STATES``, or None when unknown)."""
-        # The screen is rewritten even when the state has not changed, so a
-        # screen that was unplugged or glitched is put right by the next message.
-        try:
-            self.display.show(*screen_for(new_state))
-        except OSError as exc:
-            log.warning("LCD does not answer (%s); trying again with the next state", exc)
-        if new_state != self.current:
-            log.info("screen: %s -> %s", self.current or "none", new_state or "unknown")
-            self.current = new_state
+        with self._lock:
+            # The screen is rewritten even when the state has not changed, so a
+            # screen that was unplugged or glitched is put right by the next message.
+            self.bar_on = True
+            try:
+                self.display.show(*screen_for(new_state))
+            except OSError as exc:
+                log.warning("LCD does not answer (%s); trying again with the next state", exc)
+            if new_state != self.current:
+                log.info("screen: %s -> %s", self.current or "none", new_state or "unknown")
+                self.current = new_state
+
+    def blink(self):
+        """Switch the bar of a blinking screen on or off; call it every BLINK_S."""
+        with self._lock:
+            if self.current not in BLINKING:
+                return
+            self.bar_on = not self.bar_on
+            line1, line2 = screen_for(self.current)
+            try:
+                self.display.show(line1, line2 if self.bar_on else "")
+            except OSError:
+                pass  # show() already logged it; the next blink tries again
 
     def on_message(self, raw):
         """Handle the bytes of one message from the state topic."""
@@ -93,17 +125,28 @@ class LedService:
         self.show(new_state)
 
 
+DEMO_STATES = (*PATTERNS, "FAULT")
+
+
+def keep_blinking(service, seconds=None, sleep=time.sleep):
+    """Blink a FAULT screen for ``seconds`` (None: until stopped)."""
+    ticks = itertools.count() if seconds is None else range(max(1, round(seconds / BLINK_S)))
+    for _ in ticks:
+        sleep(BLINK_S)
+        service.blink()
+
+
 def run_demo(service, seconds, cycles=None, sleep=time.sleep):
-    """Show NORMAL, CHECK and ATTENTION in turn, ``seconds`` each."""
-    steps = itertools.cycle(PATTERNS)
+    """Show NORMAL, CHECK, ATTENTION and FAULT in turn, ``seconds`` each."""
+    steps = itertools.cycle(DEMO_STATES)
     if cycles is not None:
-        steps = itertools.islice(steps, cycles * len(PATTERNS))
+        steps = itertools.islice(steps, cycles * len(DEMO_STATES))
     for name in steps:
         service.show(name)
-        sleep(seconds)
+        keep_blinking(service, seconds, sleep)
 
 
-def run_mqtt(service, host, port):
+def run_mqtt(service, host, port, sleep=time.sleep):
     """Follow the state topic until stopped; reconnects if the broker goes away."""
     client = state.make_client(f"{config.DEVICE_ID}-led")
 
@@ -123,11 +166,14 @@ def run_mqtt(service, host, port):
     client.on_disconnect = on_disconnect
     client.on_message = lambda client, userdata, msg: service.on_message(msg.payload)
     client.connect_async(host, port)
+    # The MQTT loop runs in its own thread and keeps trying when the broker is
+    # not up yet, as at boot; this thread blinks the FAULT screen.
+    client.loop_start()
     try:
-        # Keeps trying when the broker is not up yet, as at boot.
-        client.loop_forever(retry_first_connection=True)
+        keep_blinking(service, sleep=sleep)
     finally:
         client.disconnect()
+        client.loop_stop()
 
 
 def _stop(signum, frame):
@@ -141,7 +187,7 @@ def main(argv=None):
         description="Show the PlantPulse state on the Grove 16x2 LCD.",
     )
     parser.add_argument("--demo", action="store_true",
-                        help="cycle the three screens without MQTT")
+                        help="cycle the four screens without MQTT")
     parser.add_argument("--seconds", type=float, default=3,
                         help="seconds per screen in --demo (default: %(default)s)")
     parser.add_argument("--host", default=config.MQTT_HOST, help="broker (default: %(default)s)")

@@ -139,11 +139,14 @@ components:
           $ref: "#/components/schemas/Forecast"
         screen_cells:
           type: integer
-          description: Cells lit on the LED bar for this state.
+          description: Cells lit on the LCD bar for this state (all of them for FAULT).
         screen_cells_total:
           type: integer
           description: Total cells of the bar.
           example: 10
+        screen_blink:
+          type: boolean
+          description: True when the LCD bar blinks (FAULT, T-39).
     Forecast:
       type: object
       description: Forecast summary, with whether it is used and why.

@@ -163,6 +163,7 @@ def test_status_has_state_reason_readings_and_forecast(make_client):
     assert s["readings"]["temperature_c"] == 19.5
     assert s["readings"]["soil_pct"] == pytest.approx(57.7, abs=0.1)  # 1197 mV
     assert s["screen_cells"] == 5                 # same bar as the LCD
+    assert s["screen_blink"] is False
     assert s["forecast"]["why"]
     assert s["forecast"]["age_h"] is None         # no forecast cached
 
@@ -195,6 +196,8 @@ def test_faulty_sensor_is_named(make_client):
     s = client.get("/api/status").get_json()
 
     assert [f["label"] for f in s["faulty_sensors"]] == ["Soil moisture sensor"]
+    assert s["screen_cells"] == 10                # full bar, blinking as on the LCD (T-39)
+    assert s["screen_blink"] is True
     assert s["readings"]["soil_pct"] is None
     assert s["readings"]["light_pct"] == 40.0
 
