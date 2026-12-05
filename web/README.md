@@ -44,6 +44,8 @@ Until the subscriber (T-22) fills the database, put readings in it with:
 | `GET /api/history?hours=24` | Stored readings of the last 1 to 744 hours, oldest first, with the soil thresholds of the plant profile (JSON) |
 | `GET /api/history?hours=24&format=csv` | The same readings as a CSV file |
 
+Full API description (OpenAPI): [docs/openapi.yaml](../docs/openapi.yaml)
+
 `/api/status` example (abridged):
 
 ```json
