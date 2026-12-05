@@ -1,0 +1,260 @@
+openapi: 3.0.3
+info:
+  title: PlantPulse local API
+  version: 1.0.0
+  description: >
+    REST API of the PlantPulse web server (web/web_server.py), served by Flask
+    on the Raspberry Pi. It works offline on the local network.
+servers:
+  - url: http://{pi-address}:5000
+    variables:
+      pi-address:
+        default: 127.0.0.1
+paths:
+  /:
+    get:
+      summary: The local page for pupils and teacher
+      description: State, reason, latest readings, forecast used and history charts.
+      responses:
+        "200":
+          description: HTML page
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/status:
+    get:
+      summary: Current state, latest readings and forecast used
+      responses:
+        "200":
+          description: Current status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /api/history:
+    get:
+      summary: Stored readings of the last N hours
+      parameters:
+        - name: hours
+          in: query
+          description: Period to return in hours, a whole number from 1 to 744.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 744
+            default: 24
+        - name: format
+          in: query
+          description: Use csv to download the same readings as a CSV file.
+          schema:
+            type: string
+            enum:
+              - csv
+      responses:
+        "200":
+          description: Readings, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/History"
+            text/csv:
+              schema:
+                type: string
+                description: >
+                  Header row, then one row per reading with timestamp,
+                  temperature_c, humidity_pct, soil_moisture_raw, light_pct
+                  and soil_pct.
+        "400":
+          description: hours is not a whole number from 1 to 744
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  schemas:
+    Status:
+      type: object
+      properties:
+        device_id:
+          type: string
+          example: plantpulse-school01-plant01
+        plant:
+          type: string
+          example: Sweet basil (demo plant)
+        generated_at:
+          type: integer
+          description: Unix time when the response was built.
+        interval_s:
+          type: integer
+          description: Seconds between readings.
+          example: 300
+        state:
+          type: string
+          nullable: true
+          description: Plant state. Null when no recent state was received.
+        status_code:
+          type: string
+          nullable: true
+          description: Status code of the state, for example CHECK_DRY.
+        reason:
+          type: string
+          description: Why the plant is in this state, or what is missing.
+        explanation:
+          type: string
+          description: One sentence on why the advice matters.
+        timestamp:
+          type: integer
+          nullable: true
+          description: Unix time of the state message.
+        age_s:
+          type: integer
+          nullable: true
+          description: Age of the state message in seconds.
+        findings:
+          type: array
+          description: Every rule that applies to the current readings.
+          items:
+            type: object
+            properties:
+              sensor:
+                type: string
+              level:
+                type: string
+              code:
+                type: string
+              reason:
+                type: string
+        readings:
+          allOf:
+            - $ref: "#/components/schemas/LatestReading"
+          nullable: true
+          description: Latest stored reading. Null when the database is empty.
+        faulty_sensors:
+          type: array
+          description: Sensors without a valid reading.
+          items:
+            type: string
+        forecast:
+          $ref: "#/components/schemas/Forecast"
+        screen_cells:
+          type: integer
+          description: Cells lit on the LED bar for this state.
+        screen_cells_total:
+          type: integer
+          description: Total cells of the bar.
+          example: 10
+    Forecast:
+      type: object
+      description: Forecast summary, with whether it is used and why.
+      properties:
+        status:
+          type: string
+          description: For example fresh or unavailable.
+          example: unavailable
+        source:
+          type: string
+          nullable: true
+        source_name:
+          type: string
+          nullable: true
+          example: Open-Meteo
+        fetched_at:
+          type: integer
+          nullable: true
+          description: Unix time when the forecast was downloaded.
+        age_h:
+          type: number
+          nullable: true
+        rain_mm:
+          type: number
+          nullable: true
+        window_h:
+          type: integer
+          description: Hours covered by the forecast.
+          example: 6
+        used:
+          type: boolean
+          description: False when the forecast is stale, missing or not relevant.
+        why:
+          type: string
+    LatestReading:
+      type: object
+      properties:
+        timestamp:
+          type: integer
+        age_s:
+          type: integer
+          description: Age of the reading in seconds.
+        temperature_c:
+          type: number
+          nullable: true
+        humidity_pct:
+          type: number
+          nullable: true
+        soil_moisture_raw:
+          type: integer
+          nullable: true
+        light_pct:
+          type: number
+          nullable: true
+        soil_pct:
+          type: number
+          nullable: true
+          description: Calibrated soil index computed from soil_moisture_raw.
+    HistoryReading:
+      type: object
+      properties:
+        timestamp:
+          type: integer
+        temperature_c:
+          type: number
+          nullable: true
+        humidity_pct:
+          type: number
+          nullable: true
+        soil_moisture_raw:
+          type: integer
+          nullable: true
+        light_pct:
+          type: number
+          nullable: true
+        soil_pct:
+          type: number
+          nullable: true
+    History:
+      type: object
+      properties:
+        hours:
+          type: integer
+        from:
+          type: integer
+          description: Start of the period, Unix time.
+        to:
+          type: integer
+          description: End of the period, Unix time.
+        interval_s:
+          type: integer
+          description: Seconds between readings.
+        soil_thresholds:
+          type: object
+          description: Soil thresholds of the plant profile, in percent.
+          properties:
+            attention_below_pct:
+              type: number
+              example: 20
+            check_below_pct:
+              type: number
+              example: 45
+            wet_above_pct:
+              type: number
+              example: 90
+        readings:
+          type: array
+          items:
+            $ref: "#/components/schemas/HistoryReading"
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
