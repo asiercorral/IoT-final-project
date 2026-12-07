@@ -200,8 +200,9 @@ The `basil_demo` plant profile (`PLANTPULSE_PLANT=basil_demo` in `.env`) reaches
 the "wet for hours" states after a few minutes instead of hours.
 
 **Sensor fault (US-05).** Unplug a sensor. On the next cycle the LCD says
-"Sensor problem", the web page names the sensor, and Grafana shows "No valid
-reading". Plug it back in and the state recovers on its own.
+"Sensor problem" and its bar blinks (T-39), the web page names the sensor and
+blinks the same bar, and Grafana shows "No valid reading". Plug it back in and
+the state recovers on its own: the bar stops blinking.
 
 **No Internet (US-06).** Disconnect the router from the Internet, but keep the
 local network up so the laptop can still reach the Pi. Everything keeps

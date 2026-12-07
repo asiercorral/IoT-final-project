@@ -81,6 +81,7 @@ function showState(s) {
     cells.append(el("span", i < s.screen_cells ? { class: "on" } : {}));
   }
   cells.hidden = s.screen_cells === 0;  // the LCD shows text, not a bar, in these cases
+  cells.classList.toggle("blink", Boolean(s.screen_blink));  // FAULT, as on the LCD
 
   // The other rules that apply; the most severe one is the reason above
   const others = s.findings.filter((f) => f.reason !== s.reason);

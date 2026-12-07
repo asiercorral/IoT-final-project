@@ -259,10 +259,120 @@ def test_the_screen_changes_on_the_first_message_of_a_new_state():
     assert service.current == "NORMAL"
 
 
-def test_fault_says_sensor_problem():
+FAULT_ON = ["Sensor problem  ", "   ##########   "]
+FAULT_OFF = ["Sensor problem  ", "                "]
+
+
+def test_fault_says_sensor_problem_with_the_full_bar():
     screen = displayed(make_service(), message(state="NORMAL"), message(state="FAULT"))
 
-    assert screen == ["Sensor problem  ", "Tell the teacher"]
+    assert screen == FAULT_ON
+
+
+def test_fault_bar_blinks():
+    # T-39: the bar blinks when a sensor is unplugged.
+    service = make_service()
+    service.on_message(message(state="FAULT", status_code="FAULT_SENSOR"))
+    screens = []
+
+    for _ in range(4):
+        service.blink()
+        screens.append(service.display._bus.screen())
+
+    assert screens == [FAULT_OFF, FAULT_ON, FAULT_OFF, FAULT_ON]
+
+
+@pytest.mark.parametrize("name", ["NORMAL", "CHECK", "ATTENTION", None])
+def test_other_screens_stay_still(name):
+    service = make_service()
+    service.show(name)
+    bus = service.display._bus
+    before, writes = bus.screen(), bus.writes
+
+    service.blink()
+    service.blink()
+
+    assert bus.screen() == before
+    assert bus.writes == writes       # not even rewritten
+
+
+def test_blinking_stops_when_the_sensor_is_back():
+    service = make_service()
+    service.on_message(message(state="FAULT"))
+    service.blink()                   # bar off
+
+    screen = displayed(service, message(state="NORMAL"))
+    service.blink()
+
+    assert screen == ["All good        ", "   ##________   "]
+    assert service.display._bus.screen() == screen
+
+
+def test_a_new_fault_message_starts_with_the_bar_on():
+    service = make_service()
+    service.on_message(message(state="FAULT"))
+    service.blink()                   # bar off
+
+    assert displayed(service, message(state="FAULT")) == FAULT_ON
+
+
+def test_blinking_survives_an_unplugged_screen():
+    service = make_service()
+    service.on_message(message(state="FAULT"))
+    bus = service.display._bus
+    bus.unplugged = True
+
+    service.blink()                   # logged by show(), not raised
+
+    bus.unplugged = False
+    service.blink()
+    assert bus.screen() in (FAULT_ON, FAULT_OFF)
+    assert bus.screen()[0] == "Sensor problem  "
+
+
+def test_keep_blinking_ticks_every_half_second():
+    service = make_service()
+    service.on_message(message(state="FAULT"))
+    sleeps = []
+
+    led_service.keep_blinking(service, 2, sleep=sleeps.append)
+
+    assert sleeps == [led_service.BLINK_S] * 4
+    assert service.display._bus.screen() == FAULT_ON   # off, on, off, on
+
+
+def test_mqtt_mode_blinks_while_the_mqtt_thread_receives(monkeypatch):
+    calls = []
+
+    class FakeClient:
+        def connect_async(self, host, port):
+            calls.append(("connect_async", host, port))
+
+        def loop_start(self):
+            calls.append("loop_start")
+            self.on_message(self, None, type("Msg", (), {"payload": message(state="FAULT")}))
+
+        def disconnect(self):
+            calls.append("disconnect")
+
+        def loop_stop(self):
+            calls.append("loop_stop")
+
+    monkeypatch.setattr(state, "make_client", lambda client_id: FakeClient())
+    service = make_service()
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            raise KeyboardInterrupt   # Ctrl+C or systemd stop
+
+    with pytest.raises(KeyboardInterrupt):
+        led_service.run_mqtt(service, "localhost", 1883, sleep=sleep)
+
+    assert calls == [("connect_async", "localhost", 1883), "loop_start", "disconnect", "loop_stop"]
+    assert service.current == "FAULT"
+    assert service.display._bus.screen() == FAULT_ON   # blinked twice: off, then on
 
 
 @pytest.mark.parametrize(
@@ -298,18 +408,21 @@ def test_an_unplugged_screen_does_not_stop_the_program():
     assert displayed(service, message(state="NORMAL"))[0].startswith("All good")
 
 
-def test_demo_cycles_the_three_screens():
+def test_demo_cycles_the_four_screens():
     shown = []
 
     class Recorder:
         def show(self, line1, line2):
-            shown.append(line1)
+            shown.append((line1, bool(line2.strip())))
 
     sleeps = []
-    led_service.run_demo(led_service.LedService(Recorder()), 3, cycles=2, sleep=sleeps.append)
+    led_service.run_demo(led_service.LedService(Recorder()), 1, cycles=2, sleep=sleeps.append)
 
-    assert shown == ["All good", "Check the plant", "Plant needs help"] * 2
-    assert sleeps == [3] * 6
+    fault_blinks = [("Sensor problem", True), ("Sensor problem", False), ("Sensor problem", True)]
+    one_cycle = [("All good", True), ("Check the plant", True), ("Plant needs help", True),
+                 *fault_blinks]
+    assert shown == one_cycle * 2
+    assert sleeps == [led_service.BLINK_S] * 16    # 4 screens x 1 s x 2 cycles
 
 
 def test_every_screen_fits_in_16_columns():
