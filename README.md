@@ -178,6 +178,10 @@ The teacher's dashboard, **PlantPulse – plant readings**, shows the current va
 
 Every program runs as a systemd service, so the Pi works after a reboot with nobody logged in: `plantpulse-acquisition`, `plantpulse-store`, `plantpulse-rules`, `plantpulse-screen` and `plantpulse-web`, grouped by `plantpulse.target`, plus Mosquitto and Grafana. The unit templates are in `systemd/`; install them with `bash scripts/install_services.sh` and check the whole chain with `python scripts/check_system.py`. Step-by-step setup, every address and the demo recipes: **[run.md](run.md)**.
 
+## Power consumption (T-45)
+
+The complete system (Pi 5, Grove HAT, sensors, LCD and every program) is measured with a USB-C power meter and compared with the 2.5–5 W estimate. `python scripts/measure_power.py --label full-system` logs the Pi's own power chip (PMIC) during the same time as a cross-check. Method, scenarios and results: [docs/power.md](docs/power.md).
+
 ## State screen (US-01)
 
 The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E). The state is published retained on `plantpulse/school01/plant01/state` (format in `plantpulse/state.py`). `plantpulse/led_service.py` follows that topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. Normal: "All good", 2 cells; Check: "Check the plant", 5 cells; Attention: "Plant needs help", 10 cells. Fault shows "Sensor problem" and the full bar **blinks** (half a second on, half a second off, T-39), the only screen that moves; an unreadable message or no state shows "No plant state", never "All good". The printed legend is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`.
