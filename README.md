@@ -68,7 +68,7 @@ flowchart TD
   Web --> Browser[Local web page]
 ```
 
-The repository is at the planning stage. The programs below are planned deliverables tracked by the backlog, not claims of implemented or tested functionality.
+The programs below are the project deliverables, tracked by the backlog. Setup and demo recipes: [run.md](run.md).
 
 ## Interfaces
 
