@@ -192,6 +192,18 @@ python -m plantpulse.state ATTENTION        # or publish a state by hand
 python -m plantpulse.led_service --demo     # the four screens (FAULT blinks), no MQTT
 ```
 
+## Faults (US-05, T-38)
+
+Missing data must never look like a healthy plant. Each case below gives the **FAULT** state: the screen shows "Sensor problem" with the full bar blinking, and the web page names the problem. FAULT wins over every plant state.
+
+| Case | Where it is caught | Status code | Reason shown |
+|---|---|---|---|
+| A sensor does not answer (DHT11 unplugged, no valid frame; ADC not answering on I2C) | `sensors.py` gives `null` instead of a value | `FAULT_SENSOR` | "No valid reading from the *temperature, humidity* sensor. Tell the teacher." |
+| A physically invalid value (temperature outside −40…80 °C, humidity outside 0…100 %, soil above 3300 mV, light outside 0…100 %, not a number) | `sensors.validate()` turns it into `null`; the MQTT subscriber checks again before storing | `FAULT_SENSOR` | Names the sensor, as above |
+| Telemetry older than two 5-minute cycles (10 min), or no readings at all | `rule_engine.py` compares the newest reading's timestamp with the clock | `FAULT_STALE` | "No new sensor reading for *N* min. Tell the teacher." |
+
+A `null` is never replaced by 0 or by the previous value, so the fault cannot be hidden on its way through the CSV, MQTT and the database. `tests/test_faults.py` runs each case through the whole chain (sensor → CSV → rule engine → state) on a laptop.
+
 ## Open decisions and validation
 
 - Product Owner and Scrum Master: T-02 (#56).
