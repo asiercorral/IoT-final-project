@@ -68,6 +68,24 @@ def test_an_analog_sensor_that_does_not_answer_is_a_fault(tmp_path, key):
     assert rule_engine.SENSOR_NAMES[key] in message["reason"]
 
 
+@pytest.mark.parametrize("soil_mv", [0, 30])
+def test_an_unplugged_soil_probe_is_a_fault(tmp_path, soil_mv):
+    # An analog port cannot say whether something is plugged in: an empty A0
+    # port, or a probe pulled out of the pot, reads about 0 mV.
+    message = state_after_reading(tmp_path, FakeSensors(soil_moisture_raw=soil_mv))
+
+    assert message["state"] == "FAULT"
+    assert message["status_code"] == "FAULT_SENSOR"
+    assert "soil" in message["reason"]
+
+
+def test_darkness_is_not_a_fault(tmp_path):
+    # Known limit: an unplugged light sensor also reads about 0 %, like night.
+    message = state_after_reading(tmp_path, FakeSensors(light_pct=0.0))
+
+    assert message["state"] != "FAULT"
+
+
 def test_an_unplugged_dht_is_a_fault_naming_both_readings(tmp_path):
     message = state_after_reading(tmp_path, FakeSensors(temperature_c=OSError("no frame")))
 
