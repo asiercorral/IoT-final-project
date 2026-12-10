@@ -218,7 +218,7 @@ A `null` is never replaced by 0 or by the previous value, so the fault cannot be
 - Demo plant and substrate: T-06 (#33).
 - Forecast provider: Euskalmet spike T-17 (#34), then document the fallback if needed.
 - Database: SQLite, [decision 002](docs/decisions/002-database.md) (T-21, #50).
-- Full-chain validation: T-43 (#38).
+- Full-chain validation: T-43 (#38), protocol and results in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
 - Rebuild instructions and wiring evidence: T-47 (#64).
 
 No test results are claimed by this planning update. Hardware, integration and offline behaviour must be demonstrated before their issues are closed.

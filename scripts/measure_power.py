@@ -74,7 +74,7 @@ def vcgencmd(*args):
                           check=True, timeout=5).stdout
 
 
-def sample(run=vcgencmd, now=time.time, load=os.getloadavg):
+def sample(run=vcgencmd, now=time.time, load=getattr(os, "getloadavg", None)):
     """One row of the CSV file."""
     watts, input_v = parse_pmic(run("pmic_read_adc"))
     try:
@@ -88,7 +88,7 @@ def sample(run=vcgencmd, now=time.time, load=os.getloadavg):
         "pmic_w": round(watts, 3),
         "input_v": None if input_v is None else round(input_v, 3),
         "cpu_temp_c": temp,
-        "load_1m": round(load()[0], 2),
+        "load_1m": None if load is None else round(load()[0], 2),
     }
 
 
