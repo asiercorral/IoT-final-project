@@ -72,9 +72,10 @@ def create_app(
             "forecast": data.forecast_used(now, forecast_cache or config.FORECAST_CACHE, plant),
         }
         # The same bar the LCD shows, so the page matches the printed legend.
-        # A FAULT blinks the full bar (T-39).
+        # Full bar when the plant is fine, empty when it needs help; a FAULT
+        # blinks the empty bar (T-39).
         blinking = body["state"] in BLINKING
-        body["screen_cells"] = BAR_CELLS if blinking else PATTERNS.get(body["state"], 0)
+        body["screen_cells"] = PATTERNS.get(body["state"], 0)
         body["screen_cells_total"] = BAR_CELLS
         body["screen_blink"] = blinking
         if reading is not None:
