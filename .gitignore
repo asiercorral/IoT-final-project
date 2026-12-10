@@ -1,19 +1,8 @@
-# secrets: never commit
+# Secrets: only .env.example is committed
 .env
 secrets/
 
-# Python
-__pycache__/
-*.pyc
-venv/
-.venv/
-
-# local data
-data/
-# Secrets: only .env.example is committed
-.env
-
-# Runtime data written on the Pi (readings CSV, database)
+# Runtime data written on the Pi (readings CSV, database, logs)
 data/
 
 # Python
@@ -23,8 +12,10 @@ __pycache__/
 .venv/
 venv/
 
-# Editors and OS
+# Editors, OS and leftovers on the Pi
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+*.swp
+nohup.out
