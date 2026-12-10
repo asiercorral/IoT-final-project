@@ -1,0 +1,11 @@
+# Runs plantpulse-health.service 5 min after boot, then every 10 min.
+# A failed check leaves the service "failed": systemctl --failed shows it.
+[Unit]
+Description=Run the PlantPulse health check every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

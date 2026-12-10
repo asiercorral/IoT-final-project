@@ -9,12 +9,14 @@
 #
 # It installs the units in systemd/ as system services that run as this user,
 # so they start at boot with nobody logged in. Safe to run again: run it after
-# a "git pull" that changes systemd/.
+# a "git pull" that changes systemd/. It also installs plantpulse-health.timer,
+# which runs scripts/check_system.py every 10 min and logs to data/health.log.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 RUN_USER="${SUDO_USER:-$USER}"
 UNITS=(plantpulse-acquisition plantpulse-store plantpulse-rules plantpulse-screen plantpulse-web)
+HEALTH=(plantpulse-health.service plantpulse-health.timer)
 DEST=/etc/systemd/system
 
 if [ "$RUN_USER" = "root" ]; then
@@ -23,8 +25,8 @@ if [ "$RUN_USER" = "root" ]; then
 fi
 
 if [ "${1:-}" = "--remove" ]; then
-    sudo systemctl disable --now plantpulse.target "${UNITS[@]/%/.service}" 2>/dev/null || true
-    for unit in plantpulse.target "${UNITS[@]/%/.service}"; do
+    sudo systemctl disable --now plantpulse-health.timer plantpulse.target "${UNITS[@]/%/.service}" 2>/dev/null || true
+    for unit in plantpulse.target "${UNITS[@]/%/.service}" "${HEALTH[@]}"; do
         sudo rm -f "$DEST/$unit"
     done
     sudo systemctl daemon-reload
@@ -61,7 +63,12 @@ fi
 echo "== 2/5 Programs already running by hand"
 # A second acquisition loop would fight over the sensors, and a second
 # subscriber with the same MQTT client id would keep kicking the first one off.
-running="$(pgrep -af 'plantpulse\.(acquisition|subscriber|rule_engine|led_service|status)|web_server\.py' || true)"
+# Processes started by the PlantPulse services themselves are fine: skip them.
+running=""
+for pid in $(pgrep -f 'plantpulse\.(acquisition|subscriber|rule_engine|led_service|status)|web_server\.py' || true); do
+    grep -q 'plantpulse-[a-z]*\.service' "/proc/$pid/cgroup" 2>/dev/null && continue
+    running="$running$(ps -o pid=,args= -p "$pid")"$'\n'
+done
 if [ -n "$running" ]; then
     echo "Stop these first (Ctrl+C in their terminals), then run this again:" >&2
     echo "$running" >&2
@@ -84,12 +91,13 @@ fi
 (cd "$REPO" && "$PYTHON" -m plantpulse.storage)
 
 echo "== 4/5 Install the services"
-for unit in plantpulse.target "${UNITS[@]/%/.service}"; do
+for unit in plantpulse.target "${UNITS[@]/%/.service}" "${HEALTH[@]}"; do
     sed -e "s|__USER__|$RUN_USER|g" -e "s|__REPO__|$REPO|g" -e "s|__PYTHON__|$PYTHON|g" \
         "$REPO/systemd/$unit" | sudo tee "$DEST/$unit" >/dev/null
 done
 sudo systemctl daemon-reload
 sudo systemctl enable plantpulse.target "${UNITS[@]/%/.service}" >/dev/null 2>&1
+sudo systemctl enable --now plantpulse-health.timer >/dev/null 2>&1
 
 echo "== 5/5 Start them"
 sudo systemctl restart plantpulse.target
@@ -100,10 +108,12 @@ for unit in "${UNITS[@]}"; do
     printf '  %-24s %s\n' "$unit" "$status"
     [ "$status" = "active" ] || failed=1
 done
+printf '  %-24s %s\n' "plantpulse-health.timer" "$(systemctl is-active plantpulse-health.timer || true)"
 echo
 if [ "$failed" = 0 ]; then
     echo "All programs are running and will start at every boot."
     echo "Check the whole chain with: $PYTHON scripts/check_system.py"
+    echo "It also runs by itself every 10 min: tail data/health.log"
 else
     echo "Something is not running. See why with: journalctl -u <name> -n 30 --no-pager"
     exit 1

@@ -138,7 +138,16 @@ It checks every link of the chain and prints `OK`, `WARN` or `FAIL` with a hint:
 - the CSV and the database got a reading in the last ~10 minutes;
 - the latest reading has a valid value for every sensor;
 - the forecast is fresh (a `WARN` without Internet is expected: the advice then uses the sensors only);
-- the web page and Grafana answer.
+- the web page and Grafana answer;
+- the Pi itself: CPU temperature, load, memory and SD card space.
+
+The same check runs by itself every 10 minutes (`plantpulse-health.timer`) and
+adds one line per run to `data/health.log`:
+
+```bash
+tail -5 data/health.log                       # the latest runs
+systemctl list-timers plantpulse-health.timer # when it runs next
+```
 
 All `OK` means the whole chain works. Then look at the LCD: it must show the
 same state as the web page.
@@ -166,6 +175,8 @@ sqlite3 data/plantpulse.db "SELECT COUNT(*), datetime(MAX(timestamp), 'unixepoch
 | --- | --- |
 | Status of everything | `systemctl status 'plantpulse-*' --no-pager` |
 | Follow all logs live | `journalctl -u 'plantpulse-*' -f` |
+| Health log (every 10 min) | `tail data/health.log` |
+| Status of the Pi | `python -m plantpulse.pi_status` |
 | Logs of one program | `journalctl -u plantpulse-rules -n 50 --no-pager` |
 | Restart everything | `sudo systemctl restart plantpulse.target` |
 | Stop everything | `sudo systemctl stop plantpulse.target` |

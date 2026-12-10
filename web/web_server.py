@@ -1,8 +1,10 @@
 """PlantPulse local web server: REST API and the page for pupils and teacher.
 
     GET /                         page: state, reason, readings, forecast, history chart
-    GET /api/status               current state, reason, latest readings and forecast used
-    GET /api/history?hours=24     stored readings of the last N hours (1 to 744)
+    GET /api/status               current state, reason, latest readings, forecast used
+                                  and the status of the Raspberry Pi
+    GET /api/history?hours=24     stored readings of the last N hours (1 to 744), with
+                                  average, median, range and trend of each reading
     GET /api/history?hours=24&format=csv   the same as a CSV file
 
 Run on the Pi from the repository root:
@@ -29,7 +31,7 @@ from flask import Flask, Response, jsonify, render_template, request
 # add the root so the plantpulse and web packages can be imported.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from plantpulse import config  # noqa: E402
+from plantpulse import config, pi_status  # noqa: E402
 from plantpulse.led_service import BAR_CELLS, BLINKING, PATTERNS  # noqa: E402
 from plantpulse.profile import load_profile  # noqa: E402
 from plantpulse.rule_engine import SENSOR_KEYS  # noqa: E402
@@ -46,6 +48,7 @@ def create_app(
     forecast_cache=None,
     profile=None,
     clock=time.time,
+    read_pi_status=pi_status.read_status,
 ):
     """The Flask app. Every data source can be replaced, which the tests use."""
     app = Flask(__name__)
@@ -80,6 +83,7 @@ def create_app(
         body["screen_blink"] = blinking
         if reading is not None:
             body["readings"] = {**reading, "age_s": max(int(now - reading["timestamp"]), 0)}
+        body["pi"] = read_pi_status()
         return jsonify(body)
 
     @app.get("/api/history")
@@ -119,6 +123,7 @@ def create_app(
                 "check_below_pct": soil["dry_below_pct"],
                 "wet_above_pct": soil["wet_above_pct"],
             },
+            "summary": data.summarise(readings),
             "readings": readings,
         })
 

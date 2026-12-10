@@ -64,6 +64,29 @@
         <div id="tooltip" class="tooltip" hidden></div>
       </div>
       <p class="muted chart-note" id="chart-note"></p>
+      <div class="summary-wrap" id="summary-wrap" hidden>
+        <table class="summary">
+          <caption>Summary for this period</caption>
+          <thead>
+            <tr>
+              <th scope="col">Reading</th>
+              <th scope="col">Average</th>
+              <th scope="col">Median</th>
+              <th scope="col">Lowest – highest</th>
+              <th scope="col">Trend</th>
+            </tr>
+          </thead>
+          <tbody id="summary-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="pi-title">
+      <div class="section-head">
+        <h2 id="pi-title">Raspberry Pi</h2>
+        <p class="muted" id="pi-uptime"></p>
+      </div>
+      <div class="tiles" id="pi-tiles"></div>
     </section>
   </main>
 

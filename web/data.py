@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import statistics
 import time
 from contextlib import closing
 from pathlib import Path
@@ -117,6 +118,59 @@ def readings_since(db_path, since, device_id=config.DEVICE_ID,
         (device_id, int(since)),
     )
     return [_row_to_reading(row, dry_mv, wet_mv) for row in rows]
+
+
+# --- simple analytics for the history period (report section 2.2) ----------------
+
+SUMMARY_KEYS = ["soil_pct", "light_pct", "temperature_c", "humidity_pct"]
+# A fitted change smaller than this over the whole period is "steady", so the
+# noise of a single sensor does not show up as a trend.
+STEADY_WITHIN = {"soil_pct": 5.0, "light_pct": 10.0, "temperature_c": 1.0, "humidity_pct": 5.0}
+
+
+def _slope_per_hour(points):
+    """Least-squares slope of (timestamp, value) points, in units per hour."""
+    n = len(points)
+    mean_t = sum(t for t, _ in points) / n
+    mean_v = sum(v for _, v in points) / n
+    spread = sum((t - mean_t) ** 2 for t, _ in points)
+    if spread == 0:
+        return 0.0
+    return 3600 * sum((t - mean_t) * (v - mean_v) for t, v in points) / spread
+
+
+def summarise(readings, keys=SUMMARY_KEYS):
+    """Average, median, lowest, highest and trend of each reading over a period.
+
+    The trend is the change of the straight line that best fits the readings
+    (least squares), from the first reading to the last: more robust than
+    "last minus first", which one noisy reading can swing. Missing values
+    (null) are left out, never counted as 0.
+    """
+    summary = {}
+    for key in keys:
+        points = [(r["timestamp"], r[key]) for r in readings if r.get(key) is not None]
+        if not points:
+            summary[key] = {"count": 0, "mean": None, "median": None, "min": None,
+                            "max": None, "change": None, "trend": None}
+            continue
+        values = [v for _, v in points]
+        span_h = (points[-1][0] - points[0][0]) / 3600
+        change = _slope_per_hour(points) * span_h if len(points) > 1 else 0.0
+        if abs(change) < STEADY_WITHIN.get(key, 0):
+            trend = "steady"
+        else:
+            trend = "rising" if change > 0 else "falling"
+        summary[key] = {
+            "count": len(values),
+            "mean": round(statistics.fmean(values), 1),
+            "median": round(statistics.median(values), 1),
+            "min": round(min(values), 1),
+            "max": round(max(values), 1),
+            "change": round(change, 1),
+            "trend": trend,
+        }
+    return summary
 
 
 def faulty_sensors(reading):

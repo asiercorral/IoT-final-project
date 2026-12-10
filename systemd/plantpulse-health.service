@@ -1,0 +1,14 @@
+# health check: scripts/check_system.py checks the whole chain and the Pi
+# (CPU temperature, load, memory, disk) and appends one line to data/health.log.
+# Started every 10 min by plantpulse-health.timer, not at boot by itself.
+# Template: scripts/install_services.sh fills in __USER__, __REPO__ and __PYTHON__.
+[Unit]
+Description=PlantPulse health check: every program, the data and the Pi itself
+After=plantpulse.target
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__REPO__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__PYTHON__ scripts/check_system.py --log data/health.log

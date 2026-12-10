@@ -3,13 +3,20 @@
 Run it on the Pi from the repository root, with the virtual environment active:
 
     python scripts/check_system.py
+    python scripts/check_system.py --log data/health.log   # also append one line
 
 Each line is one check: OK, WARN (works, but look at it) or FAIL (broken),
-with a hint for what to do. Exit code 1 when anything fails.
+with a hint for what to do. Exit code 1 when anything fails. It also reports
+the Raspberry Pi itself: CPU temperature, load, memory and SD card.
+
+plantpulse-health.timer runs it every 10 min with --log (T-36), so
+data/health.log keeps one line per run: when something broke, and how hot and
+busy the Pi was.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import shutil
@@ -22,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from plantpulse import config, forecast, state  # noqa: E402
+from plantpulse import config, forecast, pi_status, state  # noqa: E402
 
 SERVICES = [
     ("mosquitto", "MQTT broker"),
@@ -32,17 +39,25 @@ SERVICES = [
     ("plantpulse-screen", "drives the LCD"),
     ("plantpulse-web", "web page on port 5000"),
     ("grafana-server", "Grafana on port 3000"),
+    ("plantpulse-health.timer", "runs this check every 10 min"),
 ]
 # A new reading every interval; allow two missed ones before calling it late
 FRESH_S = 2 * config.READ_INTERVAL_S + 60
+# Above these the Pi still works, but look at it
+BUSY_LOAD_PCT = 100     # every core busy
+FULL_DISK_PCT = 90      # the database and the logs need room on the SD card
+FULL_MEMORY_PCT = 90
+LOG_MAX_BYTES = 512 * 1024  # then data/health.log moves to health.log.1
 
-results = []
+results = []    # (level, what, detail) of every check
+COLOURS = {"OK": "\033[32m  OK \033[0m", "WARN": "\033[33mWARN \033[0m",
+           "FAIL": "\033[31mFAIL \033[0m"}
 
 
 def report(level, what, detail, hint=""):
-    results.append(level)
-    mark = {"OK": "\033[32m  OK \033[0m", "WARN": "\033[33mWARN \033[0m",
-            "FAIL": "\033[31mFAIL \033[0m"}[level]
+    results.append((level, what, detail))
+    # Colours only in a terminal; the journal and the log get plain text
+    mark = COLOURS[level] if sys.stdout.isatty() else f"{level:>4} "
     print(f"{mark} {what:<22} {detail}")
     if hint and level != "OK":
         print(f"      {'':<22} -> {hint}")
@@ -183,6 +198,47 @@ def check_forecast():
                "needs Internet; the rule engine downloads it every hour")
 
 
+def check_pi(read=pi_status.read_status):
+    """The Raspberry Pi itself: CPU temperature, load, memory and SD card."""
+    p = read()
+    temp, level = p["cpu_temp_c"], p["cpu_temp_level"]
+    if temp is None:
+        report("WARN", "CPU temperature", "not available (not on the Pi?)")
+    elif level == "OK":
+        report("OK", "CPU temperature", f"{temp} °C")
+    else:
+        report("WARN", "CPU temperature", f"{temp} °C ({level.lower()})",
+               "give the Pi air: no closed box, cooler or fan connected")
+    if p["load_pct"] is not None:
+        level = "OK" if p["load_pct"] < BUSY_LOAD_PCT else "WARN"
+        report(level, "CPU load", f"{p['load_pct']} % ({p['load_1m']} on {p['cpu_count']} cores)",
+               "top shows which program keeps the CPU busy")
+    for name, key, limit, hint in [
+        ("memory", "memory_used_pct", FULL_MEMORY_PCT, "free -h; restart the biggest service"),
+        ("SD card", "disk_used_pct", FULL_DISK_PCT, "df -h; delete old logs or copies"),
+    ]:
+        if p[key] is not None:
+            report("OK" if p[key] < limit else "WARN", name, f"{p[key]} % used", hint)
+    return p
+
+
+def append_log(path, pi):
+    """One line per run, e.g. "2026-12-10 12:00:00 OK=16 WARN=1 FAIL=0 cpu=52.3C load=0.4 | WARN forecast: ..."."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.stat().st_size > LOG_MAX_BYTES:
+        path.replace(path.with_name(path.name + ".1"))
+    counts = " ".join(f"{level}={sum(r[0] == level for r in results)}"
+                      for level in ("OK", "WARN", "FAIL"))
+    problems = "; ".join(f"{level} {what}: {detail}" for level, what, detail in results
+                         if level != "OK")
+    temp = "?" if pi["cpu_temp_c"] is None else f"{pi['cpu_temp_c']}C"
+    load = "?" if pi["load_1m"] is None else pi["load_1m"]
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {counts} cpu={temp} load={load}"
+    with path.open("a", encoding="utf-8") as f:
+        f.write(line + (f" | {problems}" if problems else "") + "\n")
+
+
 def check_http(name, url, expect):
     try:
         with urllib.request.urlopen(url, timeout=5) as response:
@@ -197,7 +253,13 @@ def check_http(name, url, expect):
         report("FAIL", name, f"{url} answers, but not as expected")
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python scripts/check_system.py",
+                                     description="Check every part of PlantPulse.")
+    parser.add_argument("--log", type=Path,
+                        help="also append a one-line summary to this file")
+    args = parser.parse_args(argv)
+
     print(f"PlantPulse check, {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
     check_services()
     check_mqtt()
@@ -206,11 +268,15 @@ def main():
     check_forecast()
     check_http("web page", "http://localhost:5000/api/status", '"device_id"')
     check_http("Grafana", "http://localhost:3000/api/health", '"database"')
+    pi = check_pi()
+    if args.log:
+        append_log(args.log, pi)
     print()
-    if "FAIL" in results:
-        print(f"{results.count('FAIL')} check(s) failed.")
+    levels = [level for level, _, _ in results]
+    if "FAIL" in levels:
+        print(f"{levels.count('FAIL')} check(s) failed.")
         sys.exit(1)
-    print("Everything works." if "WARN" not in results else "Works, with warnings.")
+    print("Everything works." if "WARN" not in levels else "Works, with warnings.")
     print("Also look at the LCD: it must show the same state as the web page.")
 
 

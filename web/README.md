@@ -40,8 +40,8 @@ Until the subscriber (T-22) fills the database, put readings in it with:
 | Route | Purpose |
 | --- | --- |
 | `GET /` | The page |
-| `GET /api/status` | State, status code, reason, explanation, findings, latest readings, faulty sensors and the forecast used (JSON) |
-| `GET /api/history?hours=24` | Stored readings of the last 1 to 744 hours, oldest first, with the soil thresholds of the plant profile (JSON) |
+| `GET /api/status` | State, status code, reason, explanation, findings, latest readings, faulty sensors, the forecast used and the status of the Raspberry Pi (`pi`: CPU temperature, load, memory, disk, uptime) (JSON) |
+| `GET /api/history?hours=24` | Stored readings of the last 1 to 744 hours, oldest first, with the soil thresholds of the plant profile and a `summary` of each reading: average, median, lowest, highest and trend (JSON) |
 | `GET /api/history?hours=24&format=csv` | The same readings as a CSV file |
 
 Full API description (OpenAPI): [docs/openapi.yaml](../docs/openapi.yaml)
@@ -78,8 +78,10 @@ Full API description (OpenAPI): [docs/openapi.yaml](../docs/openapi.yaml)
 - **Weather**: whether the forecast is used, its source and age, the rain expected and why.
 - **Latest readings**: four tiles; a sensor without a valid reading says so (T-40).
 - **History**: one small chart per reading on a shared time axis, 24 h or 7 days. The soil chart shades the Check and Attention zones of the plant profile. Hover (or focus the chart and use the arrow keys) to read every value at one time. Gaps mean nothing was measured. "Download CSV" gives the same data as a table.
+- **Summary for this period**: average, median, lowest–highest and trend (rising, falling or steady, from the least-squares line) of each reading, for the period chosen above the chart.
+- **Raspberry Pi**: CPU temperature, load, memory, SD card space and time since boot.
 
-The page refreshes the state every minute and the history every 5 minutes.
+The page refreshes with every new reading: as often as the Pi measures, between every 10 s and once a minute for the state, and up to every 5 minutes for the history.
 
 ## Tests
 
