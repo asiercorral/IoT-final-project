@@ -69,6 +69,11 @@ LCD_I2C_ADDRESS = _env_int("PLANTPULSE_LCD_I2C_ADDRESS", 0x3E)
 # substrate (118), 100 % = waterlogged substrate (1989).
 # Normally watered substrate reads about 1197 mV, i.e. 58 %.
 SOIL_DRY_MV = _env_int("PLANTPULSE_SOIL_DRY_MV", 118)
+# T-38: below this the soil probe is unplugged or out of the soil, so the
+# reading counts as missing (FAULT). The driest substrate in the T-12
+# calibration never read under 107 mV; an empty A0 port or a probe in the
+# air reads about 0 mV.
+SOIL_MIN_MV = _env_int("PLANTPULSE_SOIL_MIN_MV", 50)
 SOIL_WET_MV = _env_int("PLANTPULSE_SOIL_WET_MV", 1989)
 
 # Plant profile (T-23): config/plants/<name>.json
