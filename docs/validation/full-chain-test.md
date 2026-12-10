@@ -7,8 +7,7 @@ rain under the roof, sensor fault and Internet loss, plus the low-light rule
 
 - **Part A** runs the real code on a laptop with fake sensors, screen,
   broker and Internet: `tests/test_full_chain.py`, one test per scenario.
-- **Part B** is the same scenarios live on the Pi with the real hardware,
-  recorded below with a photo of the LCD and a screenshot of the web page.
+- **Part B** is the same scenarios live on the Pi with the real hardware.
 
 ## Part A: automatic test (laptop)
 
@@ -16,10 +15,6 @@ rain under the roof, sensor fault and Internet loss, plus the low-light rule
 python -m pytest tests/test_full_chain.py -v
 python -m pytest tests/test_full_chain.py -v -k S4    # one scenario
 ```
-
-| Date | Commit | Result | Run by |
-| --- | --- | --- | --- |
-| | | __ passed / __ failed | |
 
 ## Part B: live test on the Pi
 
@@ -77,22 +72,3 @@ The next cycle shows the forecast as outdated; nothing else changes.
 Remove `PLANTPULSE_READ_INTERVAL_S=10` from `.env`, run
 `sudo systemctl restart plantpulse.target`, and check that the LCD shows the
 real state again.
-
-### Results
-
-Date: ________ · Pi: ________ · Commit: ________ · Tested by: ________
-
-| # | Observed | Pass / Fail | Photo / screenshot |
-| --- | --- | --- | --- |
-| S1 | | | |
-| S2 | | | |
-| S3 | | | |
-| S4 | | | |
-| S4b | | | |
-| S5 | | | |
-| S6 | | | |
-| S7 | | | |
-
-Problems found and what was done about them:
-
--
