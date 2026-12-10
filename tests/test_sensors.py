@@ -100,6 +100,25 @@ def test_a_real_zero_is_kept_as_zero():
     assert reading["temperature_c"] == 0.0
 
 
+@pytest.mark.parametrize("soil_mv", [0, 12, 49])
+def test_soil_below_the_floor_means_the_probe_is_missing(soil_mv, caplog):
+    # An empty A0 port or a probe in the air reads about 0 mV; the driest
+    # substrate in the calibration read 107 mV.
+    reading = sensors.read_all(FakeSensors(soil_moisture_raw=soil_mv))
+
+    assert reading["soil_moisture_raw"] is None
+    assert "unplugged or out of the soil" in caplog.text
+
+
+def test_soil_at_the_floor_and_dry_substrate_are_real_readings():
+    assert sensors.read_all(FakeSensors(soil_moisture_raw=50))["soil_moisture_raw"] == 50
+    assert sensors.read_all(FakeSensors(soil_moisture_raw=107))["soil_moisture_raw"] == 107
+
+
+def test_light_has_no_floor_because_darkness_is_a_reading():
+    assert sensors.read_all(FakeSensors(light_pct=0.0))["light_pct"] == 0.0
+
+
 def test_every_sensor_failing_gives_all_none_never_zero():
     broken = FakeSensors(
         temperature_c=OSError(), soil_moisture_raw=OSError(), light_pct=OSError()
