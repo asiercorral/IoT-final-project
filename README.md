@@ -1,6 +1,8 @@
 # PlantPulse · challenge-scope MVP
 
-One plant and one Raspberry Pi 5: soil moisture, light, air temperature and humidity; local MQTT, storage, rules, LED feedback, Flask REST API, local web history and Grafana. Forecasts are the only Internet-dependent component.
+One plant and one Raspberry Pi 5: soil moisture, light, air temperature and humidity; local MQTT, SQLite storage, a rule engine, a 16x2 LCD state screen for pupils, a Flask REST API and web page, and Grafana for the teacher. The rain forecast is the only part that needs Internet.
+
+**Run it:** step-by-step setup and checks in [run.md](run.md). **How it works:** [Architecture](#architecture).
 
 ## Scope and backlog
 The baseline is **7 user stories and 48 tasks** from Backlog (challenge scope). Tasks link to their story with `Part of #N`; Setup tasks are project work. Closed legacy issues are excluded from the active backlog.
@@ -39,7 +41,7 @@ Sprints transition on review dates. Rehearse on 16 Nov and 2 Dec. Integrate on 3
 | Rules and weather | @eliaszlr |
 | Web and docs | @ayaaitkassi0-01 |
 
-Product Owner and Scrum Master remain a team decision tracked in T-02. Device, demo plant, database, forecast provider and sync slots remain open decisions.
+Product Owner and Scrum Master remain a team decision tracked in T-02. The decisions taken since are listed in [Decisions and validation](#decisions-and-validation).
 
 ## Behaviour to preserve
 Normal = full bar; Check = half bar; Attention = empty bar; Fault = blinking empty bar (the bar reads like a battery: full is good, empty is bad). Read every 5 min. Missing or invalid sensors, or telemetry older than 10 min, produce Fault. Forecasts older than 6 h are outdated. Rain can delay advice only if the plant is exposed and soil is not critically dry. Soil wet for 24 h gives Check, soaking wet for 48 h gives Attention. Air colder or hotter than the plant profile allows for 30 min gives Check, very cold air gives Attention. Humidity is context. Persistent low light means three afternoons; night is ignored.
@@ -51,24 +53,38 @@ Pump or automatic watering, phone alerts, weekly report endpoint, care button, P
 - [Backlog (challenge scope)](https://drive.google.com/file/d/132IHZQTUt1mHTtIUlpEJLhnseDWigi8o/view)
 - [Project plan](https://drive.google.com/file/d/1OE76R1GGBCSVXh0cgwe8XrwoHGQM-PIs/view)
 
-## Planned architecture
+## Architecture
+
+Everything runs on the Raspberry Pi 5 and keeps working without Internet; only the rain forecast needs it.
 
 ```mermaid
 flowchart TD
-  Sensors[Soil, light, temperature and humidity] --> Acquisition[acquisition.py]
-  Acquisition --> Broker[Local Mosquitto]
-  Broker --> Rules[rule_engine.py]
-  Forecast[forecast.py and local cache] --> Rules
-  Profile[Plant profile] --> Rules
-  Rules --> Database[Local database]
-  Rules --> Broker
-  Broker --> LED[led_service.py and LED bar]
-  Database --> Web[Flask web_server.py]
+  Sensors[Soil A0, light A2, DHT11 D5] --> Acquisition[acquisition.py]
+  Acquisition --> CSV[data/readings.csv]
+  Acquisition -- telemetry --> Broker[Local Mosquitto]
+  Broker -- telemetry --> Subscriber[subscriber.py]
+  Subscriber --> Database[SQLite data/plantpulse.db]
+  CSV --> Rules[rule_engine.py]
+  Profile[Plant profile config/plants] --> Rules
+  Forecast[forecast.py: Euskalmet, Open-Meteo, local cache] --> Rules
+  Rules -- state --> Broker
+  Broker -- state --> Screen[led_service.py and 16x2 LCD]
+  Broker -- state --> Web[Flask web_server.py]
+  Database --> Web
   Database --> Grafana[Local Grafana]
-  Web --> Browser[Local web page]
+  Web --> Browser[Local web page and REST API]
 ```
 
-The programs below are the project deliverables, tracked by the backlog. Setup and demo recipes: [run.md](run.md).
+| Program | Service (T-36) | Job |
+|---|---|---|
+| `plantpulse/acquisition.py` | `plantpulse-acquisition` | Reads the four sensors every 5 min, appends to `data/readings.csv`, publishes telemetry |
+| `plantpulse/subscriber.py` | `plantpulse-store` | Stores every telemetry message in SQLite |
+| `plantpulse/rule_engine.py --publish` | `plantpulse-rules` | Compares the readings with the plant profile and the forecast, publishes the state |
+| `plantpulse/led_service.py` | `plantpulse-screen` | Shows the state on the LCD |
+| `web/web_server.py` | `plantpulse-web` | Web page and REST API on port 5000 |
+| Grafana | `grafana-server` | Teacher's dashboard on port 3000 |
+
+**To install, start and check everything on the Pi, follow [run.md](run.md).**
 
 ## Interfaces
 
@@ -78,26 +94,44 @@ The programs below are the project deliverables, tracked by the backlog. Setup a
 | `plantpulse/school01/plant01/state` | Retained state, status code, reason and forecast used |
 | `plantpulse/school01/plant01/status` | Retained online/offline state, with MQTT last will |
 | `GET /api/status` | Current state, reason, readings, forecast and age |
-| `GET /api/history?hours=24` | Timestamped history for the requested period |
+| `GET /api/history?hours=24` | Timestamped history for the requested period (1–744 h); `&format=csv` downloads it |
 | `GET /` | Local readings, history and care explanation |
 
-Example telemetry from the plan:
+The REST API is described in [docs/openapi.yaml](docs/openapi.yaml) and [web/README.md](web/README.md).
+
+Telemetry, one message per reading:
 
 ```json
 {
   "device_id": "plantpulse-school01-plant01",
-  "timestamp": 1728920000,
+  "timestamp": 1764000000,
   "sensors": {
     "temperature_c": 19.5,
     "humidity_pct": 78.0,
-    "soil_moisture_raw": 420,
+    "soil_moisture_raw": 1432,
     "light_pct": 63.5
-  },
-  "status_code": "CHECK_MOISTURE"
+  }
 }
 ```
 
-Unavailable readings are JSON `null`. Add calibrated `soil_moisture_pct` after calibration; light is a relative percentage, not an uncalibrated claim of lux.
+Unavailable readings are JSON `null`, never 0. `soil_moisture_raw` is millivolts from the ADC; the calibrated soil index `soil_pct` (0 % dry, 100 % waterlogged) is computed from it with the T-12 references (`PLANTPULSE_SOIL_DRY_MV`, `PLANTPULSE_SOIL_WET_MV`). Light is a relative percentage, not lux.
+
+State, retained:
+
+```json
+{
+  "device_id": "plantpulse-school01-plant01",
+  "timestamp": 1764000060,
+  "state": "CHECK",
+  "status_code": "CHECK_DRY",
+  "reason": "Soil is getting dry (38 %). Feel the soil and water if it is dry below the surface.",
+  "forecast": {"status": "fresh", "source": "euskalmet", "rain_mm": 0.0, "window_h": 6},
+  "soil_pct": 38.0,
+  "findings": [{"sensor": "soil", "level": "CHECK", "code": "CHECK_DRY", "reason": "..."}]
+}
+```
+
+`state` is one of `NORMAL`, `CHECK`, `ATTENTION`, `FAULT`. `findings` lists every rule that applies; `reason` is the most severe one.
 
 ## MQTT broker (T-19)
 
@@ -106,14 +140,14 @@ Mosquitto runs on the Pi and every program connects to it. Programs on the Pi us
 | Topic | Published by | Read by | Retained | QoS | Payload |
 |---|---|---|---|---|---|
 | `plantpulse/school01/plant01/telemetry` | `acquisition.py`, every 5 min (T-20) | storage subscriber (T-22) | no | 1 | One reading, as in the example above |
-| `plantpulse/school01/plant01/state` | `rule_engine.py --publish`, `status.py --publish`, `state.py` | `led_service.py`, web page | yes | 1 | State, status code and reason (`plantpulse/state.py`) |
-| `plantpulse/school01/plant01/status` | `acquisition.py`: `online` on connect, `offline` as its last will (T-20) | web page | yes | 1 | `online` or `offline` |
+| `plantpulse/school01/plant01/state` | `rule_engine.py --publish` (by hand: `state.py`, `status.py --publish`) | `led_service.py`, web page | yes | 1 | State, status code, reason and forecast (`plantpulse/state.py`) |
+| `plantpulse/school01/plant01/status` | `acquisition.py`: `online` on connect, `offline` as its last will (T-20) | `scripts/check_system.py` | yes | 1 | `online` or `offline` |
 
 Telemetry is not retained: every reading is a new message and the storage subscriber keeps it. State and status are retained, so a program that starts later gets the current value at once.
 
-The telemetry payload is the one in [Interfaces](#interfaces) without `status_code`: the acquisition program only reads sensors, and the state with its status code travels on the state topic.
+The payloads are the ones in [Interfaces](#interfaces): the acquisition program only reads sensors, and the state with its status code travels on the state topic.
 
-Run the acquisition loop on the Pi (T-15, T-20). It appends every reading to `data/readings.csv` and publishes it:
+The acquisition loop (T-15, T-20) appends every reading to `data/readings.csv` and publishes it. It runs as a service; by hand, with `plantpulse-acquisition` stopped:
 
 ```bash
 python -m plantpulse.acquisition                  # every 5 min, CSV + MQTT, until stopped
@@ -159,7 +193,7 @@ sqlite3 data/plantpulse.db ".schema readings"       # shows the table
 
 ### Storing every reading (T-22)
 
-`plantpulse/subscriber.py` follows the telemetry topic and writes each reading to the database; it creates the table itself if needed. Run it on the Pi next to the acquisition loop:
+`plantpulse/subscriber.py` follows the telemetry topic and writes each reading to the database; it creates the table itself if needed. It runs as the `plantpulse-store` service; by hand:
 
 ```bash
 python -m plantpulse.subscriber                                              # until stopped
@@ -170,30 +204,33 @@ sqlite3 data/plantpulse.db "SELECT * FROM readings ORDER BY timestamp DESC LIMIT
 - **Clean data:** a message that is not JSON or has no timestamp is skipped with a warning; a sensor value out of its valid range is stored as `NULL`; a reading delivered twice is stored once.
 - **Older readings** taken before the subscriber ran are only in the CSV. Import them once with `python scripts/fill_demo_db.py --from-csv data/readings.csv`.
 
-## Grafana (T-31)
+## Rules and forecast (US-02, US-04, US-07)
 
-The teacher's dashboard, **PlantPulse – plant readings**, shows the current value and the history of the four readings from `data/plantpulse.db`, read-only. Install it on the Pi with `bash scripts/setup_grafana.sh` and open `http://<pi-address>:3000/`. Details, panels and troubleshooting: [config/grafana/README.md](config/grafana/README.md).
+`plantpulse/rule_engine.py` reads the newest readings from `data/readings.csv` after every cycle, applies the rules of [Behaviour to preserve](#behaviour-to-preserve) and publishes the most severe result with a short reason for pupils (US-02). Every threshold comes from the plant profile `config/plants/<name>.json`, chosen with `PLANTPULSE_PLANT` in `.env` (default `basil`); the format is in [docs/plant-profile.md](docs/plant-profile.md).
 
-## Start at boot (T-36)
-
-Every program runs as a systemd service, so the Pi works after a reboot with nobody logged in: `plantpulse-acquisition`, `plantpulse-store`, `plantpulse-rules`, `plantpulse-screen` and `plantpulse-web`, grouped by `plantpulse.target`, plus Mosquitto and Grafana. The unit templates are in `systemd/`; install them with `bash scripts/install_services.sh` and check the whole chain with `python scripts/check_system.py`. Step-by-step setup, every address and the demo recipes: **[run.md](run.md)**.
-
-## Power consumption (T-45)
-
-The complete system (Pi 5, Grove HAT, sensors, LCD and every program) is measured with a USB-C power meter and compared with the 2.5–5 W estimate. `python scripts/measure_power.py --label full-system` logs the Pi's own power chip (PMIC) during the same time as a cross-check. Method, scenarios and results: [docs/power.md](docs/power.md).
+- **Rain (US-04, T-33, T-34).** `plantpulse/forecast.py` downloads the hourly forecast for Bilbao once an hour from Euskalmet, or from Open-Meteo when Euskalmet fails ([decision 001](docs/decisions/001-forecast-source.md)), and keeps it in `data/forecast_cache.json`. Rain only delays "soil getting dry" when the profile says the plant is exposed (`rain_exposed`), at least `rain.min_mm` is expected in the next `rain.window_h` hours, and the soil is not critically dry. The demo basil is sheltered, so the forecast is shown but not used.
+- **No Internet (US-06).** A forecast older than 6 h is outdated and never used; everything else is local, so the readings, the state, the LCD, the web page and Grafana keep working. The web page says when the forecast is outdated.
+- **Little light (US-07, T-42).** Check after three afternoons in a row (14:00–18:00 in the profile) with little light; darkness at night is ignored. `python scripts/make_low_light_demo.py` builds test data for the demo.
 
 ## State screen (US-01)
 
-The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E). The state is published retained on `plantpulse/school01/plant01/state` (format in `plantpulse/state.py`). `plantpulse/led_service.py` follows that topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. The bar reads like a battery, full when the plant is fine and empty when it needs help. Normal: "All good", 10 cells (full); Check: "Check the plant", 5 cells (half); Attention: "Plant needs help", 0 cells (empty). Fault shows "Sensor problem" and the empty bar **blinks** (half a second on, half a second off, T-39), the only screen that moves; an unreadable message or no state shows "No plant state", never "All good". The printed legend is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`.
+The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E); the backlog calls it the LED bar. `plantpulse/led_service.py` follows the state topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. The bar reads like a battery, full when the plant is fine and empty when it needs help.
 
-On the Pi, with Mosquitto running (see [MQTT broker](#mqtt-broker-t-19)):
+| State | First row | Bar |
+|---|---|---|
+| NORMAL | All good | 10 cells (full) |
+| CHECK | Check the plant | 5 cells (half) |
+| ATTENTION | Plant needs help | 0 cells (empty) |
+| FAULT | Sensor problem | empty, **blinking** half a second on, half a second off (T-39) |
+
+FAULT is the only screen that moves. An unreadable message or no state shows "No plant state", never "All good". The printed legend beside the plant is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`; the web page shows the same bar.
+
+To try the screen by hand, stop the service first (`sudo systemctl stop plantpulse-screen`, start it again afterwards):
 
 ```bash
 python -m plantpulse.lcd                    # check the screen
-python -m plantpulse.led_service            # state display program
-python -m plantpulse.status --publish       # basic soil status -> state, until the rule engine (T-24)
-python -m plantpulse.state ATTENTION        # or publish a state by hand
 python -m plantpulse.led_service --demo     # the four screens (FAULT blinks), no MQTT
+python -m plantpulse.state ATTENTION        # publish a state by hand (stop plantpulse-rules first)
 ```
 
 ## Faults (US-05, T-38)
@@ -211,14 +248,55 @@ Missing data must never look like a healthy plant. Each case below gives the **F
 
 A `null` is never replaced by 0 or by the previous value, so the fault cannot be hidden on its way through the CSV, MQTT and the database. `tests/test_faults.py` runs each case through the whole chain (sensor → CSV → rule engine → state) on a laptop.
 
-## Open decisions and validation
+## Web page (US-03, T-27–T-30, T-35)
+
+`web/web_server.py` serves the local page at `http://<pi-address>:5000/`: the plant state with its reason and explanation, the latest reading of each sensor, the forecast used and why, and the 24 h or 7-day history of the four readings, with a CSV download. It reads the state from MQTT and the readings from SQLite, read-only, and needs no Internet. It refreshes with every new reading. Details: [web/README.md](web/README.md).
+
+## Grafana (T-31)
+
+The teacher's dashboard, **PlantPulse – plant readings**, shows the current value and the history of the four readings from `data/plantpulse.db`, read-only. Install it on the Pi with `bash scripts/setup_grafana.sh` and open `http://<pi-address>:3000/`. Details, panels and troubleshooting: [config/grafana/README.md](config/grafana/README.md).
+
+## Start at boot (T-36)
+
+Every program runs as a systemd service, so the Pi works after a reboot with nobody logged in: `plantpulse-acquisition`, `plantpulse-store`, `plantpulse-rules`, `plantpulse-screen` and `plantpulse-web`, grouped by `plantpulse.target`, plus Mosquitto and Grafana. The unit templates are in `systemd/`; install them with `bash scripts/install_services.sh` and check the whole chain with `python scripts/check_system.py`. Step-by-step setup, every address and the demo recipes: **[run.md](run.md)**.
+
+## Power consumption (T-45)
+
+The complete system (Pi 5, Grove HAT, sensors, LCD and every program) is measured with a USB-C power meter and compared with the 2.5–5 W estimate. `python scripts/measure_power.py --label full-system` logs the Pi's own power chip (PMIC) during the same time as a cross-check. Method, scenarios and results: [docs/power.md](docs/power.md).
+
+## Tests
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest
+```
+
+They run on a laptop without the hardware: fake sensors, a fake LCD and a fake broker stand in for the Pi. `tests/test_full_chain.py` runs the labelled scenarios of T-43 (dry soil, watering, rain, sensor fault, Internet loss, little light) through the whole chain. `tests/unit_test/` talks to the Grove modules, so it only runs on the Pi and is skipped elsewhere.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `plantpulse/` | The programs on the Pi: sensors, acquisition, subscriber, storage, rule engine, forecast, state, LCD; settings in `config.py` (overridden by `.env`) |
+| `web/` | Flask server, page and API |
+| `config/` | Plant profiles, Mosquitto and Grafana configuration |
+| `systemd/` | Service templates (T-36) |
+| `scripts/` | Install, check, demo and measurement scripts |
+| `docs/` | Decisions, calibration data, plant, legend card, OpenAPI, validation protocol, power |
+| `tests/` | Automatic tests |
+| `data/` | Created on the Pi, not committed: readings CSV, SQLite database, forecast cache |
+
+Settings: copy `.env.example` to `.env`; every line is optional. Secrets (the Euskalmet e-mail and private key) stay in `.env` and `secrets/`, both ignored by git.
+
+## Decisions and validation
 
 - Product Owner and Scrum Master: T-02 (#56).
-- Grove modules, ports and Pi 5 drivers: T-05 (#7).
-- Demo plant and substrate: T-06 (#33).
-- Forecast provider: Euskalmet spike T-17 (#34), then document the fallback if needed.
+- Hardware: Raspberry Pi 5 with Grove Base HAT; soil probe on A0, light sensor on A2, DHT11 on D5, 16x2 LCD on I2C (T-05, #7).
+- Demo plant: sweet basil in universal potting soil, sheltered from rain, [docs/plant.md](docs/plant.md) (T-06, #33).
+- Soil calibration: dry 118 mV, wet 1989 mV, samples in [docs/calibration/](docs/calibration/) (T-12).
+- Forecast: Euskalmet, with Open-Meteo as fallback, [decision 001](docs/decisions/001-forecast-source.md) (T-17, #34).
 - Database: SQLite, [decision 002](docs/decisions/002-database.md) (T-21, #50).
 - Full-chain validation: T-43 (#38), protocol and results in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
-- Rebuild instructions and wiring evidence: T-47 (#64).
+- Rebuild instructions: [run.md](run.md) (T-47, #64).
 
-No test results are claimed by this planning update. Hardware, integration and offline behaviour must be demonstrated before their issues are closed.
+An issue is closed only when its behaviour has been shown on the Pi; the results of the live tests are recorded in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
