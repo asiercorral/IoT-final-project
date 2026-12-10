@@ -93,8 +93,8 @@ flowchart TD
 | `plantpulse/school01/plant01/telemetry` | Non-retained timestamped sensor JSON |
 | `plantpulse/school01/plant01/state` | Retained state, status code, reason and forecast used |
 | `plantpulse/school01/plant01/status` | Retained online/offline state, with MQTT last will |
-| `GET /api/status` | Current state, reason, readings, forecast and age |
-| `GET /api/history?hours=24` | Timestamped history for the requested period (1–744 h); `&format=csv` downloads it |
+| `GET /api/status` | Current state, reason, readings, forecast and age, and the Raspberry Pi's CPU temperature, load, memory and disk |
+| `GET /api/history?hours=24` | Timestamped history for the requested period (1–744 h) with average, median, range and trend of each reading; `&format=csv` downloads it |
 | `GET /` | Local readings, history and care explanation |
 
 The REST API is described in [docs/openapi.yaml](docs/openapi.yaml) and [web/README.md](web/README.md).
@@ -250,7 +250,10 @@ A `null` is never replaced by 0 or by the previous value, so the fault cannot be
 
 ## Web page (US-03, T-27–T-30, T-35)
 
-`web/web_server.py` serves the local page at `http://<pi-address>:5000/`: the plant state with its reason and explanation, the latest reading of each sensor, the forecast used and why, and the 24 h or 7-day history of the four readings, with a CSV download. It reads the state from MQTT and the readings from SQLite, read-only, and needs no Internet. It refreshes with every new reading. Details: [web/README.md](web/README.md).
+`web/web_server.py` serves the local page at `http://<pi-address>:5000/`: the plant state with its reason and explanation, the latest reading of each sensor, the forecast used and why, the 24 h or 7-day history of the four readings with a CSV download, a summary of the period, and the status of the Raspberry Pi. It reads the state from MQTT and the readings from SQLite, read-only, and needs no Internet. It refreshes with every new reading. Details: [web/README.md](web/README.md).
+
+- **Summary of the period (simple analytics).** For each reading: average, median, lowest and highest value, and the trend: the change of the least-squares line through the period, shown as rising, falling or steady (a change under 5 % for soil and humidity, 10 % for light, 1 °C for temperature is steady). One noisy reading barely moves the line, unlike "last minus first". Computed in `web/data.py`, `summarise()`.
+- **Raspberry Pi.** CPU temperature (warm from 70 °C, hot from 80 °C, when the Pi 5 starts to slow down), load as a percentage of the four cores, memory, SD card space and time since boot, read from the Linux kernel files by `plantpulse/pi_status.py` (`python -m plantpulse.pi_status` prints them).
 
 ## Grafana (T-31)
 
@@ -259,6 +262,8 @@ The teacher's dashboard, **PlantPulse – plant readings**, shows the current va
 ## Start at boot (T-36)
 
 Every program runs as a systemd service, so the Pi works after a reboot with nobody logged in: `plantpulse-acquisition`, `plantpulse-store`, `plantpulse-rules`, `plantpulse-screen` and `plantpulse-web`, grouped by `plantpulse.target`, plus Mosquitto and Grafana. The unit templates are in `systemd/`; install them with `bash scripts/install_services.sh` and check the whole chain with `python scripts/check_system.py`. Step-by-step setup, every address and the demo recipes: **[run.md](run.md)**.
+
+**Monitoring and logs.** `plantpulse-health.timer` runs `scripts/check_system.py` 5 min after boot and then every 10 min. It checks every service, the broker, the data, the forecast, the web page, Grafana and the Pi itself (CPU temperature, load, memory, SD card), and appends one line per run to `data/health.log`, for example `2026-12-10 12:00:00 OK=17 WARN=1 FAIL=0 cpu=52.3C load=0.4 | WARN forecast: outdated`. A failed check leaves `plantpulse-health.service` failed, so `systemctl --failed` shows it. Every program logs through systemd: `journalctl -u 'plantpulse-*'`.
 
 ## Power consumption (T-45)
 

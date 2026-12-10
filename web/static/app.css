@@ -279,6 +279,30 @@ main > section { margin-bottom: 32px; }
 
 .chart-note { margin-top: 8px; }
 
+/* --- summary of the period (average, median, range, trend) ------------------- */
+
+.summary-wrap { overflow-x: auto; margin-top: 16px; }
+.summary {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.summary caption { text-align: left; font-weight: 600; margin-bottom: 8px; }
+.summary th, .summary td { padding: 8px 12px; text-align: right; white-space: nowrap; }
+.summary th:first-child, .summary td:first-child { text-align: left; }
+.summary thead th { color: var(--ink-2); font-size: 0.8125rem; font-weight: 600; }
+.summary tbody tr { border-top: 1px solid var(--grid); }
+.summary .trend { color: var(--ink-2); }
+
+/* --- Raspberry Pi status ------------------------------------------------------ */
+
+.tile.warm { border-color: var(--warning); }
+.tile.hot { border-color: var(--critical); }
+.tile.hot .sub { color: var(--critical); }
+
 footer {
   padding-top: 8px;
   padding-bottom: 32px;

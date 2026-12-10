@@ -24,7 +24,7 @@ paths:
                 type: string
   /api/status:
     get:
-      summary: Current state, latest readings and forecast used
+      summary: Current state, latest readings, forecast used and status of the Raspberry Pi
       responses:
         "200":
           description: Current status
@@ -34,7 +34,7 @@ paths:
                 $ref: "#/components/schemas/Status"
   /api/history:
     get:
-      summary: Stored readings of the last N hours
+      summary: Stored readings of the last N hours, with average, median, range and trend
       parameters:
         - name: hours
           in: query
@@ -147,6 +147,53 @@ components:
         screen_blink:
           type: boolean
           description: True when the LCD bar blinks (FAULT, T-39).
+        pi:
+          $ref: "#/components/schemas/PiStatus"
+    PiStatus:
+      type: object
+      description: >-
+        The Raspberry Pi itself, read from the Linux kernel files. A value that
+        cannot be read is null.
+      properties:
+        cpu_temp_c:
+          type: number
+          nullable: true
+          example: 52.3
+        cpu_temp_level:
+          type: string
+          nullable: true
+          enum: [OK, WARM, HOT]
+          description: WARM from 70 °C, HOT from 80 °C (the Pi 5 slows down to protect itself).
+        load_1m:
+          type: number
+          nullable: true
+          description: Average number of busy processes over 1 minute.
+          example: 0.42
+        load_5m:
+          type: number
+          nullable: true
+        load_15m:
+          type: number
+          nullable: true
+        cpu_count:
+          type: integer
+          example: 4
+        load_pct:
+          type: number
+          nullable: true
+          description: 1-minute load as a percentage of all cores (100 = every core busy).
+          example: 10.5
+        memory_used_pct:
+          type: number
+          nullable: true
+        disk_used_pct:
+          type: number
+          nullable: true
+          description: Space used on the SD card.
+        uptime_s:
+          type: integer
+          nullable: true
+          description: Seconds since the Pi started.
     Forecast:
       type: object
       description: Forecast summary, with whether it is used and why.
@@ -252,10 +299,47 @@ components:
             wet_above_pct:
               type: number
               example: 90
+        summary:
+          type: object
+          description: >-
+            Simple analytics of the period, one entry per reading: soil_pct,
+            light_pct, temperature_c and humidity_pct.
+          additionalProperties:
+            $ref: "#/components/schemas/Summary"
         readings:
           type: array
           items:
             $ref: "#/components/schemas/HistoryReading"
+    Summary:
+      type: object
+      description: >-
+        Missing values (null) are left out. The trend is the change of the
+        least-squares line over the period; a change smaller than 5 % (soil,
+        humidity), 10 % (light) or 1 °C (temperature) is steady.
+      properties:
+        count:
+          type: integer
+          description: Valid readings in the period.
+        mean:
+          type: number
+          nullable: true
+        median:
+          type: number
+          nullable: true
+        min:
+          type: number
+          nullable: true
+        max:
+          type: number
+          nullable: true
+        change:
+          type: number
+          nullable: true
+          description: Change of the fitted line from the first reading to the last.
+        trend:
+          type: string
+          nullable: true
+          enum: [rising, falling, steady]
     Error:
       type: object
       properties:

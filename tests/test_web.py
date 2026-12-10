@@ -118,6 +118,11 @@ def reading(ts, temp=19.5, hum=70.0, soil=1197, light=40.0):
     return (ts, temp, hum, soil, light)
 
 
+FAKE_PI = {"cpu_temp_c": 52.3, "cpu_temp_level": "OK", "load_1m": 0.4, "load_5m": 0.3,
+           "load_15m": 0.2, "cpu_count": 4, "load_pct": 10.0, "memory_used_pct": 31.0,
+           "disk_used_pct": 22.5, "uptime_s": 7200}
+
+
 class FakeListener:
     def __init__(self, message=None):
         self.message = message
@@ -141,6 +146,7 @@ def make_client(tmp_path, sheltered):
             forecast_cache=tmp_path / "forecast_cache.json",
             profile=sheltered,
             clock=lambda: NOW,
+            read_pi_status=lambda: dict(FAKE_PI),
         )
         return app.test_client()
     return make
@@ -302,3 +308,72 @@ def test_page_has_every_part_and_loads_nothing_from_the_internet(make_client):
         assert attr not in page
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/app.css").status_code == 200
+
+
+# --- Raspberry Pi status (report section 2.7) -------------------------------------
+
+
+def test_status_reports_the_raspberry_pi(make_client):
+    s = make_client().get("/api/status").get_json()
+
+    assert s["pi"] == FAKE_PI
+
+
+# --- simple analytics: average, median, range and trend (report section 2.2) -------
+
+
+def rows_with(key, values, step_s=HOUR, start=NOW - 23 * HOUR):
+    return [{"timestamp": start + i * step_s, key: v} for i, v in enumerate(values)]
+
+
+def test_summary_average_median_and_range():
+    s = data.summarise(rows_with("temperature_c", [18, 19, 19, 20, 30]))["temperature_c"]
+
+    assert (s["count"], s["mean"], s["median"], s["min"], s["max"]) == (5, 21.2, 19, 18, 30)
+
+
+def test_summary_trend_follows_the_fitted_line():
+    falling = data.summarise(rows_with("soil_pct", [80, 70, 60, 50, 40]))["soil_pct"]
+    rising = data.summarise(rows_with("soil_pct", [40, 50, 60, 70, 80]))["soil_pct"]
+
+    assert (falling["trend"], falling["change"]) == ("falling", -40.0)
+    assert (rising["trend"], rising["change"]) == ("rising", 40.0)
+
+
+def test_small_changes_are_steady():
+    s = data.summarise(rows_with("temperature_c", [19.0, 19.4, 18.8, 19.2]))["temperature_c"]
+
+    assert s["trend"] == "steady"
+
+
+def test_one_noisy_reading_does_not_make_a_trend():
+    # last minus first would say +30 %; the fitted line says steady
+    s = data.summarise(rows_with("soil_pct", [50, 51, 49, 50, 50, 51, 49, 80]))["soil_pct"]
+
+    assert s["change"] < 30
+    assert s["mean"] == pytest.approx(53.8, abs=0.05)
+
+
+def test_summary_leaves_missing_values_out():
+    rows = rows_with("light_pct", [10, None, 30])
+
+    s = data.summarise(rows)["light_pct"]
+
+    assert (s["count"], s["mean"]) == (2, 20)
+
+
+def test_summary_without_readings():
+    s = data.summarise([])["humidity_pct"]
+
+    assert s == {"count": 0, "mean": None, "median": None, "min": None, "max": None,
+                 "change": None, "trend": None}
+
+
+def test_history_includes_the_summary(make_client):
+    rows = [reading(NOW - h * HOUR, temp=t) for h, t in ((5, 16.0), (3, 18.0), (1, 20.0))]
+
+    h = make_client(rows=rows).get("/api/history?hours=24").get_json()
+
+    assert set(h["summary"]) == {"soil_pct", "light_pct", "temperature_c", "humidity_pct"}
+    assert h["summary"]["temperature_c"]["mean"] == 18.0
+    assert h["summary"]["temperature_c"]["trend"] == "rising"

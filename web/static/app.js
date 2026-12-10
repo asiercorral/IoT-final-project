@@ -136,6 +136,46 @@ function showForecast(f) {
   $("forecast-why").textContent = f.why;
 }
 
+// Status of the Raspberry Pi itself: CPU temperature, load, memory, disk
+const PI_TEMP = {
+  OK: { cls: "", text: "Normal" },
+  WARM: { cls: "warm", text: "Warm: check the air flow around the Pi" },
+  HOT: { cls: "hot", text: "Hot: the Pi slows down to protect itself" },
+};
+
+function uptimeText(seconds) {
+  if (seconds < 3600) return Math.round(seconds / 60) + " min";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + " h " + Math.round((seconds % 3600) / 60) + " min";
+  return Math.floor(seconds / 86400) + " days " + Math.floor((seconds % 86400) / 3600) + " h";
+}
+
+function showPi(p) {
+  const tiles = $("pi-tiles");
+  tiles.replaceChildren();
+  if (!p) return;
+  const fmt = (v) => (v === null || v === undefined ? "–" : number.format(v));
+  const level = PI_TEMP[p.cpu_temp_level];
+  const items = [
+    { label: "CPU temperature", value: fmt(p.cpu_temp_c), unit: "°C",
+      sub: level ? level.text : "Not available", cls: level ? level.cls : "" },
+    { label: "CPU load", value: fmt(p.load_pct), unit: "%",
+      sub: p.load_1m === null ? "Not available"
+        : "1-min average " + number.format(p.load_1m) + " on " + p.cpu_count + " cores" },
+    { label: "Memory used", value: fmt(p.memory_used_pct), unit: "%", sub: "" },
+    { label: "SD card used", value: fmt(p.disk_used_pct), unit: "%", sub: "" },
+  ];
+  for (const item of items) {
+    const tile = el("div", { class: "tile " + item.cls });
+    tile.append(el("p", { class: "label" }, item.label));
+    const v = el("p", { class: "value" }, item.value);
+    if (item.value !== "–") v.append(el("span", { class: "unit" }, item.unit));
+    tile.append(v);
+    if (item.sub) tile.append(el("p", { class: "sub" }, item.sub));
+    tiles.append(tile);
+  }
+  $("pi-uptime").textContent = p.uptime_s === null ? "" : "Running for " + uptimeText(p.uptime_s);
+}
+
 async function loadStatus() {
   try {
     const s = await getJSON("/api/status");
@@ -143,6 +183,7 @@ async function loadStatus() {
     showState(s);
     showReadings(s);
     showForecast(s.forecast);
+    showPi(s.pi);
     $("updated").textContent = "Updated " + timeFmt.format(s.generated_at * 1000);
   } catch (err) {
     $("updated").textContent = "Cannot reach the Pi: " + err.message;
@@ -340,6 +381,33 @@ function duration(seconds) {
   return seconds < 120 ? seconds + " s" : Math.round(seconds / 60) + " min";
 }
 
+// Average, median, range and trend of each reading over the chosen period
+const TREND = { rising: "↑ rising", falling: "↓ falling", steady: "→ steady" };
+
+function showSummary(h) {
+  const body = $("summary-body");
+  body.replaceChildren();
+  const rows = h && h.summary ? SENSORS.filter((s) => h.summary[s.key]) : [];
+  $("summary-wrap").hidden = !rows.some((s) => h.summary[s.key].count > 0);
+  for (const sensor of rows) {
+    const st = h.summary[sensor.key];
+    const unit = " " + sensor.unit;
+    const fmt = (v) => (v === null ? "–" : number.format(v) + unit);
+    let trend = "–";
+    if (st.trend) {
+      trend = TREND[st.trend];
+      if (st.trend !== "steady") trend += " (" + (st.change > 0 ? "+" : "") + number.format(st.change) + unit + ")";
+    }
+    const tr = el("tr");
+    tr.append(el("th", { scope: "row" }, sensor.title));
+    tr.append(el("td", {}, fmt(st.mean)));
+    tr.append(el("td", {}, fmt(st.median)));
+    tr.append(el("td", {}, st.min === null ? "–" : number.format(st.min) + "–" + fmt(st.max)));
+    tr.append(el("td", { class: "trend" }, trend));
+    body.append(tr);
+  }
+}
+
 async function loadHistory() {
   try {
     chart.data = await getJSON("/api/history?hours=" + chart.hours);
@@ -347,9 +415,11 @@ async function loadHistory() {
   } catch (err) {
     chart.data = null;
     $("chart").replaceChildren(el("p", { class: "empty" }, "Cannot load the history: " + err.message));
+    showSummary(null);
     return;
   }
   drawChart();
+  showSummary(chart.data);
 }
 
 function setPeriod(hours) {
