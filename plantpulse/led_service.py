@@ -7,16 +7,17 @@ It subscribes to the retained state topic and rewrites the screen as soon
 as a new state arrives, so the screen follows the state within the same
 reading cycle. The screens are the ones on the printed legend card
 (docs/led-legend.pdf): a short message on the first row and a 10-cell bar
-on the second.
+on the second. The bar reads like a battery: full when the plant is fine,
+empty when it needs help.
 
-    NORMAL     All good           2 cells
-    CHECK      Check the plant    5 cells
-    ATTENTION  Plant needs help   10 cells
+    NORMAL     All good           10 cells (full)
+    CHECK      Check the plant    5 cells (half)
+    ATTENTION  Plant needs help   0 cells (empty)
 
-    FAULT      Sensor problem     10 cells, blinking (T-39)
+    FAULT      Sensor problem     0 cells, blinking (T-39)
 
 A FAULT (a sensor unplugged or giving impossible values, or no recent
-reading) is the only screen that moves: the full bar is on for half a
+reading) is the only screen that moves: the empty bar is on for half a
 second, then off for half a second, so it stands out from the three steady
 patterns even from across the room. An unreadable message or one without a
 state says "No plant state", so missing data is never shown as All good.
@@ -41,20 +42,20 @@ from plantpulse import config, lcd, state
 
 log = logging.getLogger(__name__)
 
-# Bar cells lit for each state, out of BAR_CELLS.
+# Bar cells lit for each state, out of BAR_CELLS: full is good, empty is bad.
 BAR_CELLS = 10
 PATTERNS = {
-    "NORMAL": 2,
+    "NORMAL": 10,
     "CHECK": 5,
-    "ATTENTION": 10,
+    "ATTENTION": 0,
 }
 HEADINGS = {
     "NORMAL": "All good",
     "CHECK": "Check the plant",
     "ATTENTION": "Plant needs help",
 }
-# FAULT: the full bar blinks, BLINK_S on and BLINK_S off.
-FAULT_SCREEN = ("Sensor problem", lcd.bar(BAR_CELLS, BAR_CELLS))
+# FAULT: the empty bar blinks, BLINK_S on and BLINK_S off.
+FAULT_SCREEN = ("Sensor problem", lcd.bar(0, BAR_CELLS))
 BLINKING = {"FAULT"}
 BLINK_S = 0.5
 UNKNOWN_SCREEN = ("No plant state", "Tell the teacher")

@@ -139,7 +139,7 @@ components:
           $ref: "#/components/schemas/Forecast"
         screen_cells:
           type: integer
-          description: Cells lit on the LCD bar for this state (all of them for FAULT).
+          description: Cells lit on the LCD bar for this state; 10 for NORMAL, 5 for CHECK, 0 for ATTENTION and FAULT.
         screen_cells_total:
           type: integer
           description: Total cells of the bar.

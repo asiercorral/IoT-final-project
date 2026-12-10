@@ -234,9 +234,9 @@ def make_service():
 @pytest.mark.parametrize(
     "name, screen",
     [
-        ("NORMAL", ["All good        ", "   ##________   "]),
-        ("CHECK", ["Check the plant ", "   #####_____   "]),
-        ("ATTENTION", ["Plant needs help", "   ##########   "]),
+        ("NORMAL", ["All good        ", "   ##########   "]),   # full: fine
+        ("CHECK", ["Check the plant ", "   #####_____   "]),     # half
+        ("ATTENTION", ["Plant needs help", "   __________   "]),  # empty: needs help
     ],
 )
 def test_each_state_has_its_screen(name, screen):
@@ -255,15 +255,15 @@ def test_the_screen_changes_on_the_first_message_of_a_new_state():
     for name in ("NORMAL", "CHECK", "ATTENTION", "NORMAL"):
         bars.append(displayed(service, message(state=name, reason="r"))[1].count("#"))
 
-    assert bars == [2, 5, 10, 2]
+    assert bars == [10, 5, 0, 10]
     assert service.current == "NORMAL"
 
 
-FAULT_ON = ["Sensor problem  ", "   ##########   "]
+FAULT_ON = ["Sensor problem  ", "   __________   "]   # the empty bar, blinking
 FAULT_OFF = ["Sensor problem  ", "                "]
 
 
-def test_fault_says_sensor_problem_with_the_full_bar():
+def test_fault_says_sensor_problem_with_the_empty_bar():
     screen = displayed(make_service(), message(state="NORMAL"), message(state="FAULT"))
 
     assert screen == FAULT_ON
@@ -304,7 +304,7 @@ def test_blinking_stops_when_the_sensor_is_back():
     screen = displayed(service, message(state="NORMAL"))
     service.blink()
 
-    assert screen == ["All good        ", "   ##________   "]
+    assert screen == ["All good        ", "   ##########   "]
     assert service.display._bus.screen() == screen
 
 

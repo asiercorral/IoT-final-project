@@ -28,7 +28,7 @@ import pytest
 pytest.importorskip("flask")
 
 from plantpulse import acquisition, config, forecast, rule_engine, storage, subscriber  # noqa: E402
-from plantpulse.lcd import FULL  # noqa: E402
+from plantpulse.lcd import EMPTY, FULL  # noqa: E402
 from plantpulse.led_service import BAR_CELLS, LedService  # noqa: E402
 from plantpulse.profile import load_profile  # noqa: E402
 from web import web_server  # noqa: E402
@@ -87,9 +87,15 @@ class FakeScreen:
 
     @property
     def cells(self):
-        """Lit cells of the bar on the second row (0 while a blinking bar is off)."""
+        """Lit cells of the bar on the second row: 10 is fine, 0 needs help."""
         row = self.rows[1]
         return row.count(bytes([FULL])) if isinstance(row, bytes) else 0
+
+    @property
+    def bar_shown(self):
+        """True while the bar is on the screen (False while a blinking bar is off)."""
+        row = self.rows[1]
+        return isinstance(row, bytes) and (bytes([FULL]) in row or bytes([EMPTY]) in row)
 
 
 class FakeInternet:
@@ -226,7 +232,7 @@ def outdoor_pi(tmp_path, exposed):
 
 def test_S1_dry_soil_gives_check_then_attention(pi):
     assert pi.cycle()["status_code"] == "OK"
-    assert (pi.screen.text, pi.screen.cells) == ("All good", 2)
+    assert (pi.screen.text, pi.screen.cells) == ("All good", BAR_CELLS)
 
     pi.sensors.soil = soil_mv(35)
     assert pi.cycle()["status_code"] == "CHECK_DRY"  # within one reading cycle
@@ -238,7 +244,7 @@ def test_S1_dry_soil_gives_check_then_attention(pi):
 
     pi.sensors.soil = soil_mv(10)
     assert pi.cycle()["status_code"] == "ATTENTION_DRY"
-    assert (pi.screen.text, pi.screen.cells) == ("Plant needs help", 10)
+    assert (pi.screen.text, pi.screen.cells) == ("Plant needs help", 0)
     assert pi.page()["state"] == "ATTENTION"
 
 
@@ -252,7 +258,7 @@ def test_S2_watering_brings_the_plant_back_to_normal(pi):
 
     pi.sensors.soil = soil_mv(85)  # watered
     assert pi.cycle()["status_code"] == "OK"
-    assert (pi.screen.text, pi.screen.cells) == ("All good", 2)
+    assert (pi.screen.text, pi.screen.cells) == ("All good", BAR_CELLS)
     assert pi.page()["state"] == "NORMAL"
 
     # both readings are stored, so the chart and Grafana show the jump
@@ -298,11 +304,12 @@ def test_S4_unplugged_sensor_blinks_and_is_named(pi):
     message = pi.cycle()
     assert message["status_code"] == "FAULT_SENSOR"
     assert "light" in message["reason"]
-    assert (pi.screen.text, pi.screen.cells) == ("Sensor problem", BAR_CELLS)
+    assert (pi.screen.text, pi.screen.cells) == ("Sensor problem", 0)  # empty bar
+    assert pi.screen.bar_shown
     pi.lcd.blink()
-    assert pi.screen.cells == 0  # bar off ...
+    assert not pi.screen.bar_shown  # bar off ...
     pi.lcd.blink()
-    assert pi.screen.cells == BAR_CELLS  # ... and on again
+    assert pi.screen.bar_shown  # ... and on again
     page = pi.page()
     assert page["state"] == "FAULT"
     assert page["screen_blink"] is True

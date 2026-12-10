@@ -42,7 +42,7 @@ Sprints transition on review dates. Rehearse on 16 Nov and 2 Dec. Integrate on 3
 Product Owner and Scrum Master remain a team decision tracked in T-02. Device, demo plant, database, forecast provider and sync slots remain open decisions.
 
 ## Behaviour to preserve
-Normal = two steady LED segments; Check = half bar; Attention = full bar; Fault = blinking bar. Read every 5 min. Missing or invalid sensors, or telemetry older than 10 min, produce Fault. Forecasts older than 6 h are outdated. Rain can delay advice only if the plant is exposed and soil is not critically dry. Soil wet for 24 h gives Check, soaking wet for 48 h gives Attention. Air colder or hotter than the plant profile allows for 30 min gives Check, very cold air gives Attention. Humidity is context. Persistent low light means three afternoons; night is ignored.
+Normal = full bar; Check = half bar; Attention = empty bar; Fault = blinking empty bar (the bar reads like a battery: full is good, empty is bad). Read every 5 min. Missing or invalid sensors, or telemetry older than 10 min, produce Fault. Forecasts older than 6 h are outdated. Rain can delay advice only if the plant is exposed and soil is not critically dry. Soil wet for 24 h gives Check, soaking wet for 48 h gives Attention. Air colder or hotter than the plant profile allows for 30 min gives Check, very cold air gives Attention. Humidity is context. Persistent low light means three afternoons; night is ignored.
 
 ## Out of scope
 Pump or automatic watering, phone alerts, weekly report endpoint, care button, PIR or voice calls, BLE, visits tracking, city map/dashboard, LoRaWAN, solar/battery nodes, multiple gardens, growth tracking, UV sensing and cloud analytics.
@@ -184,7 +184,7 @@ The complete system (Pi 5, Grove HAT, sensors, LCD and every program) is measure
 
 ## State screen (US-01)
 
-The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E). The state is published retained on `plantpulse/school01/plant01/state` (format in `plantpulse/state.py`). `plantpulse/led_service.py` follows that topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. Normal: "All good", 2 cells; Check: "Check the plant", 5 cells; Attention: "Plant needs help", 10 cells. Fault shows "Sensor problem" and the full bar **blinks** (half a second on, half a second off, T-39), the only screen that moves; an unreadable message or no state shows "No plant state", never "All good". The printed legend is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`.
+The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E). The state is published retained on `plantpulse/school01/plant01/state` (format in `plantpulse/state.py`). `plantpulse/led_service.py` follows that topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. The bar reads like a battery, full when the plant is fine and empty when it needs help. Normal: "All good", 10 cells (full); Check: "Check the plant", 5 cells (half); Attention: "Plant needs help", 0 cells (empty). Fault shows "Sensor problem" and the empty bar **blinks** (half a second on, half a second off, T-39), the only screen that moves; an unreadable message or no state shows "No plant state", never "All good". The printed legend is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`.
 
 On the Pi, with Mosquitto running (see [MQTT broker](#mqtt-broker-t-19)):
 
@@ -198,7 +198,7 @@ python -m plantpulse.led_service --demo     # the four screens (FAULT blinks), n
 
 ## Faults (US-05, T-38)
 
-Missing data must never look like a healthy plant. Each case below gives the **FAULT** state: the screen shows "Sensor problem" with the full bar blinking, and the web page names the problem. FAULT wins over every plant state.
+Missing data must never look like a healthy plant. Each case below gives the **FAULT** state: the screen shows "Sensor problem" with the empty bar blinking, and the web page names the problem. FAULT wins over every plant state.
 
 | Case | Where it is caught | Status code | Reason shown |
 |---|---|---|---|
