@@ -215,7 +215,7 @@ def test_all_findings_of_the_rule_engine_are_passed_on(make_client):
 
 def test_every_rule_engine_code_has_an_explanation():
     codes = {"OK", "CHECK_DRY", "CHECK_WET", "ATTENTION_DRY", "ATTENTION_WET",
-             "CHECK_COLD", "CHECK_HOT", "ATTENTION_COLD", "FAULT_SENSOR", "FAULT_STALE"}
+             "CHECK_COLD", "CHECK_HOT", "CHECK_LIGHT", "ATTENTION_COLD", "FAULT_SENSOR", "FAULT_STALE"}
 
     assert codes <= set(data.EXPLANATIONS)
 
