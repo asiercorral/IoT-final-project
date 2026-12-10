@@ -7,6 +7,9 @@ calibration below, so each test reads like the rule it checks.
 import copy
 import csv
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from plantpulse import acquisition, rule_engine, state
@@ -384,3 +387,123 @@ def test_status_py_uses_the_same_calibration():
 
     for mv in (config.SOIL_DRY_MV, 500, 1200, config.SOIL_WET_MV):
         assert status.soil_pct(mv) == rule_engine.soil_index(mv)
+
+
+# --- low light over several afternoons (T-42, US-07) ---------------------------
+
+MADRID = ZoneInfo("Europe/Madrid")
+
+
+def at(day, hour, minute=0):
+    """Timestamp of a local school time on ``day`` January 2027."""
+    return int(datetime(2027, 1, day, hour, minute, tzinfo=MADRID).timestamp())
+
+
+def light_days(start, end, dark_days=(), dark=5, bright=70, night=0, skip_days=()):
+    """Readings every STEP seconds from ``start`` up to ``end`` (excluded).
+
+    Afternoons (14-18 h) of ``dark_days`` get ``dark`` light, the other
+    daytime hours ``bright``. Nights are always dark, so a test also shows
+    that night is ignored. ``skip_days`` have no afternoon readings at all
+    (Pi switched off).
+    """
+    readings = []
+    for ts in range(start, end, STEP):
+        local = datetime.fromtimestamp(ts, MADRID)
+        afternoon = 14 <= local.hour < 18
+        if afternoon and local.day in skip_days:
+            continue
+        if afternoon and local.day in dark_days:
+            light = dark
+        elif 8 <= local.hour < 20:
+            light = bright
+        else:
+            light = night
+        readings.append(reading(60, ts, light_pct=light))
+    return readings
+
+
+def evaluate_light(dark_days, now=None, profile=None, **kwargs):
+    now = now or at(15, 9)  # Friday morning, after the afternoons of 11-14 Jan
+    history = light_days(at(10, 9), now, dark_days, **kwargs)
+    return evaluate(reading(60, now, light_pct=50), history, profile)
+
+
+def test_three_dark_afternoons_in_a_row_is_check():
+    result = evaluate_light(dark_days={12, 13, 14})
+    assert result["state"] == "CHECK"
+    assert result["status_code"] == "CHECK_LIGHT"
+    assert "3 afternoons" in result["reason"]
+
+
+def test_two_dark_afternoons_are_not_enough():
+    assert evaluate_light(dark_days={13, 14})["status_code"] == "OK"
+
+
+def test_dark_nights_are_ignored():
+    # every night reads 0 %, every afternoon is bright
+    assert evaluate_light(dark_days=set(), night=0)["status_code"] == "OK"
+
+
+def test_a_bright_afternoon_breaks_the_run():
+    assert evaluate_light(dark_days={11, 12, 14})["status_code"] == "OK"
+
+
+def test_an_afternoon_without_readings_breaks_the_run():
+    # Pi switched off on the 13th: missing data never counts as dark
+    result = evaluate_light(dark_days={11, 12, 13, 14}, skip_days={13})
+    assert result["status_code"] == "OK"
+
+
+def test_todays_afternoon_counts_only_when_it_is_over():
+    dark = {12, 13, 14}
+    assert evaluate_light(dark, now=at(14, 16))["status_code"] == "OK"
+    assert evaluate_light(dark, now=at(14, 18, 5))["status_code"] == "CHECK_LIGHT"
+
+
+def test_mean_light_at_the_limit_is_not_dark():
+    # low_below_pct is 20 for basil: 20 % itself is not low
+    assert evaluate_light(dark_days={12, 13, 14}, dark=20)["status_code"] == "OK"
+    assert evaluate_light(dark_days={12, 13, 14}, dark=19.9)["status_code"] == "CHECK_LIGHT"
+
+
+def test_number_of_afternoons_comes_from_the_profile(basil):
+    four = copy.deepcopy(basil)
+    four["light"]["low_afternoons"] = 4
+    assert evaluate_light({12, 13, 14}, profile=four)["status_code"] == "OK"
+    assert evaluate_light({11, 12, 13, 14}, profile=four)["status_code"] == "CHECK_LIGHT"
+
+
+def test_low_light_afternoons_counts_the_run(basil):
+    now = at(15, 9)
+    samples = [(r["timestamp"], r["sensors"]["light_pct"])
+               for r in light_days(at(10, 9), now, dark_days={11, 12, 13, 14})]
+    assert rule_engine.low_light_afternoons(samples, now, basil["light"]) == 4
+    assert rule_engine.low_light_afternoons([], now, basil["light"]) == 0
+
+
+def test_dry_soil_outranks_low_light_and_both_are_listed():
+    now = at(15, 9)
+    history = light_days(at(10, 9), now, dark_days={12, 13, 14})
+    result = evaluate(reading(10, now, light_pct=50), history)
+    assert result["status_code"] == "ATTENTION_DRY"
+    assert [f["code"] for f in result["findings"]] == ["ATTENTION_DRY", "CHECK_LIGHT"]
+
+
+def test_missing_light_reading_is_a_fault_not_a_light_check():
+    now = at(15, 9)
+    history = light_days(at(10, 9), now, dark_days={12, 13, 14})
+    result = evaluate(reading(60, now, light_pct=None), history)
+    assert result["state"] == "FAULT"
+    assert "CHECK_LIGHT" not in [f["code"] for f in result["findings"]]
+
+
+def test_evaluate_latest_loads_enough_days_for_the_light_rule(tmp_path, basil):
+    now = at(15, 9)
+    path = tmp_path / "readings.csv"
+    write_csv(path, light_days(at(10, 9), now, dark_days={12, 13, 14})
+              + [reading(60, now, light_pct=50)])
+    result = rule_engine.evaluate_latest(
+        path, basil, clock=lambda: now, dry_mv=DRY_MV, wet_mv=WET_MV
+    )
+    assert result["status_code"] == "CHECK_LIGHT"

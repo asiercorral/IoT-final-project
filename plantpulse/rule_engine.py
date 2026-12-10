@@ -10,7 +10,8 @@ Rules, from most to least severe:
     ATTENTION  soil critically dry; soil saturated for ``saturated_h`` hours;
                air below ``severe_cold_below_c`` for ``duration_h`` hours
     CHECK      soil dry; soil wet for ``wet_check_h`` hours;
-               air below ``cold_below_c`` or above ``hot_above_c`` for ``duration_h`` hours
+               air below ``cold_below_c`` or above ``hot_above_c`` for ``duration_h`` hours;
+               little light for ``low_afternoons`` afternoons in a row (T-42)
     NORMAL     everything within the profile; or soil dry, but rain is
                expected and reaches the plant (WAIT_RAIN, T-33)
 
@@ -31,7 +32,13 @@ but only for a plant with ``rain_exposed: true``. It never delays
 ATTENTION_DRY. A forecast older than 6 h or missing is shown as outdated or
 unavailable and changes nothing.
 
-Persistent low light (T-42) comes later.
+Persistent low light (T-42, US-07): only the local hours from
+``light.afternoon_from_h`` to ``light.afternoon_to_h`` count, so night is
+ignored. An afternoon is dark when its mean light is below
+``light.low_below_pct``. ``light.low_afternoons`` dark afternoons in a row,
+ending with the last *finished* afternoon, give CHECK_LIGHT. An afternoon
+with readings in fewer than half of its quarter-hours (Pi switched off)
+breaks the run, so missing data never counts as dark.
 """
 
 from __future__ import annotations
@@ -41,6 +48,8 @@ import csv
 import logging
 import signal
 import time
+from collections import defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from plantpulse import config, forecast, state
@@ -64,6 +73,13 @@ MAX_GAP_S = 3 * config.READ_INTERVAL_S
 # The newest reading must be younger than this, otherwise the state is FAULT
 # (two missed readings = 10 min with the default interval of 5 min).
 STALE_AFTER_S = 2 * config.READ_INTERVAL_S
+
+# Afternoons are local school hours (the same zone the forecast uses).
+TZ = forecast.TZ
+
+# An afternoon counts only if at least this share of its quarter-hours has a
+# reading; otherwise a Pi that was switched off would look like a dark day.
+MIN_AFTERNOON_COVERAGE = 0.5
 
 
 # --- helpers -----------------------------------------------------------------
@@ -100,6 +116,42 @@ def hours_continuously(samples, condition, now, max_gap_s=MAX_GAP_S):
             break
         start = later_ts = ts
     return 0.0 if start is None else max(now - start, 0) / 3600
+
+
+def low_light_afternoons(samples, now, light, tz=TZ):
+    """How many finished afternoons in a row, up to the latest one, were dark.
+
+    ``samples`` is a list of ``(timestamp, light_pct)``. Only readings between
+    ``afternoon_from_h`` and ``afternoon_to_h`` local time count (night is
+    ignored). Today counts only once its afternoon is over. An afternoon with
+    too few readings (``MIN_AFTERNOON_COVERAGE``) or a mean light at or above
+    ``low_below_pct`` ends the run.
+    """
+    start_h, end_h = light["afternoon_from_h"], light["afternoon_to_h"]
+    values = defaultdict(list)    # local date -> light values in the afternoon
+    quarters = defaultdict(set)   # local date -> quarter-hours with a reading
+    for ts, value in samples:
+        if value is None:
+            continue
+        local = datetime.fromtimestamp(ts, tz)
+        hour = local.hour + local.minute / 60 + local.second / 3600
+        if start_h <= hour < end_h:
+            values[local.date()].append(value)
+            quarters[local.date()].add(int(hour * 4))
+
+    needed = MIN_AFTERNOON_COVERAGE * (end_h - start_h) * 4
+    local_now = datetime.fromtimestamp(now, tz)
+    day = local_now.date()
+    if local_now.hour + local_now.minute / 60 < end_h:
+        day -= timedelta(days=1)  # today's afternoon is not over yet
+
+    count = 0
+    while len(quarters[day]) >= needed:
+        if sum(values[day]) / len(values[day]) >= light["low_below_pct"]:
+            break
+        count += 1
+        day -= timedelta(days=1)
+    return count
 
 
 def _finding(sensor, level, code, reason):
@@ -208,6 +260,17 @@ def _air_rule(temperature, history, now, air):
                         "Check the soil; it dries out faster in the heat.")
     return None
 
+def _light_rule(light_pct, history, now, light):
+    """CHECK when the plant had little light for ``low_afternoons`` afternoons."""
+    if light_pct is None:
+        return None  # already reported by the fault rule
+    dark = low_light_afternoons(history, now, light)
+    if dark < light["low_afternoons"]:
+        return None
+    return _finding("light", "CHECK", "CHECK_LIGHT",
+                    f"The plant has had little light for {dark} afternoons in a row. "
+                    "Move it to a brighter place.")
+
 
 # --- evaluation --------------------------------------------------------------
 
@@ -246,6 +309,9 @@ def evaluate(
     temperature = sensors.get("temperature_c")
     air_series = [(r["timestamp"], r["sensors"].get("temperature_c")) for r in earlier]
     air_series.append((now, temperature))
+    light_pct = sensors.get("light_pct")
+    light_series = [(r["timestamp"], r["sensors"].get("light_pct")) for r in earlier]
+    light_series.append((now, light_pct))
 
     rain = forecast.forecast_summary(forecast_data, now, profile["rain"]["window_h"])
     delay_mm = rain["rain_mm"] if rain_delays_prompt(profile, rain) else None
@@ -256,6 +322,7 @@ def evaluate(
             _fault_rule(sensors),
             _soil_rule(pct, soil_series, now, profile["soil"], delay_mm),
             _air_rule(temperature, air_series, now, profile["air"]),
+            _light_rule(light_pct, light_series, now, profile["light"]),
         )
         if f is not None
     ]
@@ -335,7 +402,10 @@ def evaluate_latest(
     """
     now = clock()
     window_h = max(
-        profile["soil"]["saturated_h"], profile["soil"]["wet_check_h"], profile["air"]["duration_h"]
+        profile["soil"]["saturated_h"],
+        profile["soil"]["wet_check_h"],
+        profile["air"]["duration_h"],
+        24 * (profile["light"]["low_afternoons"] + 1),  # T-42: whole afternoons back
     ) + 1
     readings = load_readings(csv_path, since=now - window_h * 3600)
     if not readings:

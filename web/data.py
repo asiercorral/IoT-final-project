@@ -54,6 +54,8 @@ EXPLANATIONS = {
                   "dark spots on their leaves.",
     "CHECK_HOT": "In hot air the plant loses water through its leaves faster and "
                  "the soil dries sooner.",
+    "CHECK_LIGHT": "Plants make their food from light. With too little light for "
+                "several days they grow long, thin stems and pale leaves.",
     "ATTENTION_COLD": "Very cold air can damage leaves and roots in a single night.",
     "FAULT_SENSOR": "Without a valid reading the system cannot judge the plant, "
                     "so it shows a fault instead of guessing.",

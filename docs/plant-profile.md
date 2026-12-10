@@ -80,7 +80,9 @@ The team decided on 2026-11-21 that air temperature changes the state (before, i
 | --- | --- | --- | --- |
 | `light.low_below_pct` | 20 | 20 | Relative light level that counts as low. |
 | `light.afternoon_from_h` / `afternoon_to_h` | 14 / 18 | 14 / 18 | Local hours checked. Night is ignored. |
-| `light.low_afternoons` | 3 | 3 | Afternoons in a row with low light before a warning (US-07). |
+| `light.low_afternoons` | 3 | 3 | Afternoons in a row with low light before a warning (US-07). | 
+
+How the rule engine uses them (T-42): an afternoon is **dark** when the mean of its light readings between `afternoon_from_h` and `afternoon_to_h` (local time, Europe/Madrid) is below `low_below_pct`. `low_afternoons` dark afternoons in a row, ending with the last finished afternoon, give **Check** (`CHECK_LIGHT`). Today only counts once its afternoon is over. An afternoon with readings in fewer than half of its quarter-hours (Pi switched off) breaks the run, so missing data never counts as dark. `basil_demo` keeps the same values; for a demo use `scripts/make_low_light_demo.py`, which writes readings with dark afternoons.
  
 Both plants need a lot of light; basil grows best at a daily light integral of about 29 mol·m⁻²·d⁻¹ [10]. Our light sensor gives a relative percentage, not a calibrated light intensity, so these values cannot come from the literature. Set `low_below_pct` from the day and night readings of T-13. There is no "too much light" rule: the sensor cannot measure intensity, and for a plant under a porch roof or indoors in Bilbao in winter, too little light is the realistic problem.
  

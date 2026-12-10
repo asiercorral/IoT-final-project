@@ -196,7 +196,7 @@ def test_faulty_sensor_is_named(make_client):
     s = client.get("/api/status").get_json()
 
     assert [f["label"] for f in s["faulty_sensors"]] == ["Soil moisture sensor"]
-    assert s["screen_cells"] == 10                # full bar, blinking as on the LCD (T-39)
+    assert s["screen_cells"] == 0                 # empty bar, blinking as on the LCD (T-39)
     assert s["screen_blink"] is True
     assert s["readings"]["soil_pct"] is None
     assert s["readings"]["light_pct"] == 40.0
@@ -215,7 +215,7 @@ def test_all_findings_of_the_rule_engine_are_passed_on(make_client):
 
 def test_every_rule_engine_code_has_an_explanation():
     codes = {"OK", "CHECK_DRY", "CHECK_WET", "ATTENTION_DRY", "ATTENTION_WET",
-             "CHECK_COLD", "CHECK_HOT", "ATTENTION_COLD", "FAULT_SENSOR", "FAULT_STALE"}
+             "CHECK_COLD", "CHECK_HOT", "CHECK_LIGHT", "ATTENTION_COLD", "FAULT_SENSOR", "FAULT_STALE"}
 
     assert codes <= set(data.EXPLANATIONS)
 

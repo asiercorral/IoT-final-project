@@ -42,7 +42,7 @@ Sprints transition on review dates. Rehearse on 16 Nov and 2 Dec. Integrate on 3
 Product Owner and Scrum Master remain a team decision tracked in T-02. Device, demo plant, database, forecast provider and sync slots remain open decisions.
 
 ## Behaviour to preserve
-Normal = two steady LED segments; Check = half bar; Attention = full bar; Fault = blinking bar. Read every 5 min. Missing or invalid sensors, or telemetry older than 10 min, produce Fault. Forecasts older than 6 h are outdated. Rain can delay advice only if the plant is exposed and soil is not critically dry. Soil wet for 24 h gives Check, soaking wet for 48 h gives Attention. Air colder or hotter than the plant profile allows for 30 min gives Check, very cold air gives Attention. Humidity is context. Persistent low light means three afternoons; night is ignored.
+Normal = full bar; Check = half bar; Attention = empty bar; Fault = blinking empty bar (the bar reads like a battery: full is good, empty is bad). Read every 5 min. Missing or invalid sensors, or telemetry older than 10 min, produce Fault. Forecasts older than 6 h are outdated. Rain can delay advice only if the plant is exposed and soil is not critically dry. Soil wet for 24 h gives Check, soaking wet for 48 h gives Attention. Air colder or hotter than the plant profile allows for 30 min gives Check, very cold air gives Attention. Humidity is context. Persistent low light means three afternoons; night is ignored.
 
 ## Out of scope
 Pump or automatic watering, phone alerts, weekly report endpoint, care button, PIR or voice calls, BLE, visits tracking, city map/dashboard, LoRaWAN, solar/battery nodes, multiple gardens, growth tracking, UV sensing and cloud analytics.
@@ -178,9 +178,13 @@ The teacher's dashboard, **PlantPulse – plant readings**, shows the current va
 
 Every program runs as a systemd service, so the Pi works after a reboot with nobody logged in: `plantpulse-acquisition`, `plantpulse-store`, `plantpulse-rules`, `plantpulse-screen` and `plantpulse-web`, grouped by `plantpulse.target`, plus Mosquitto and Grafana. The unit templates are in `systemd/`; install them with `bash scripts/install_services.sh` and check the whole chain with `python scripts/check_system.py`. Step-by-step setup, every address and the demo recipes: **[run.md](run.md)**.
 
+## Power consumption (T-45)
+
+The complete system (Pi 5, Grove HAT, sensors, LCD and every program) is measured with a USB-C power meter and compared with the 2.5–5 W estimate. `python scripts/measure_power.py --label full-system` logs the Pi's own power chip (PMIC) during the same time as a cross-check. Method, scenarios and results: [docs/power.md](docs/power.md).
+
 ## State screen (US-01)
 
-The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E). The state is published retained on `plantpulse/school01/plant01/state` (format in `plantpulse/state.py`). `plantpulse/led_service.py` follows that topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. Normal: "All good", 2 cells; Check: "Check the plant", 5 cells; Attention: "Plant needs help", 10 cells. Fault shows "Sensor problem" and the full bar **blinks** (half a second on, half a second off, T-39), the only screen that moves; an unreadable message or no state shows "No plant state", never "All good". The printed legend is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`.
+The signal for pupils is a Grove 16x2 LCD (White on Blue) on an **I2C port** of the Base HAT (address 0x3E). The state is published retained on `plantpulse/school01/plant01/state` (format in `plantpulse/state.py`). `plantpulse/led_service.py` follows that topic and rewrites the screen as soon as a new state arrives: a message on the first row and a 10-cell bar on the second. The bar reads like a battery, full when the plant is fine and empty when it needs help. Normal: "All good", 10 cells (full); Check: "Check the plant", 5 cells (half); Attention: "Plant needs help", 0 cells (empty). Fault shows "Sensor problem" and the empty bar **blinks** (half a second on, half a second off, T-39), the only screen that moves; an unreadable message or no state shows "No plant state", never "All good". The printed legend is [docs/led-legend.pdf](docs/led-legend.pdf), drawn by `scripts/make_led_legend.py`.
 
 On the Pi, with Mosquitto running (see [MQTT broker](#mqtt-broker-t-19)):
 
@@ -192,6 +196,21 @@ python -m plantpulse.state ATTENTION        # or publish a state by hand
 python -m plantpulse.led_service --demo     # the four screens (FAULT blinks), no MQTT
 ```
 
+## Faults (US-05, T-38)
+
+Missing data must never look like a healthy plant. Each case below gives the **FAULT** state: the screen shows "Sensor problem" with the empty bar blinking, and the web page names the problem. FAULT wins over every plant state.
+
+| Case | Where it is caught | Status code | Reason shown |
+|---|---|---|---|
+| A sensor does not answer (DHT11 unplugged, no valid frame; ADC not answering on I2C) | `sensors.py` gives `null` instead of a value | `FAULT_SENSOR` | "No valid reading from the *temperature, humidity* sensor. Tell the teacher." |
+| Soil probe unplugged or out of the soil (reads under 50 mV) | `sensors.validate()`: the driest substrate in the T-12 calibration read 107 mV, an empty port about 0 mV, so anything under `PLANTPULSE_SOIL_MIN_MV` (default 50) is `null` | `FAULT_SENSOR` | Names the soil sensor |
+| A physically invalid value (temperature outside −40…80 °C, humidity outside 0…100 %, soil above 3300 mV, light outside 0…100 %, not a number) | `sensors.validate()` turns it into `null`; the MQTT subscriber checks again before storing | `FAULT_SENSOR` | Names the sensor, as above |
+| Telemetry older than two 5-minute cycles (10 min), or no readings at all | `rule_engine.py` compares the newest reading's timestamp with the clock | `FAULT_STALE` | "No new sensor reading for *N* min. Tell the teacher." |
+
+**Known limit: an unplugged light sensor.** An analog port cannot tell whether something is plugged in. An empty A2 port reads about 0 %, and so does the light sensor at night (0.6 % beside the plant, T-13). Darkness is a real measurement, so the light reading has no floor and an unplugged light sensor is not reported.
+
+A `null` is never replaced by 0 or by the previous value, so the fault cannot be hidden on its way through the CSV, MQTT and the database. `tests/test_faults.py` runs each case through the whole chain (sensor → CSV → rule engine → state) on a laptop.
+
 ## Open decisions and validation
 
 - Product Owner and Scrum Master: T-02 (#56).
@@ -199,7 +218,7 @@ python -m plantpulse.led_service --demo     # the four screens (FAULT blinks), n
 - Demo plant and substrate: T-06 (#33).
 - Forecast provider: Euskalmet spike T-17 (#34), then document the fallback if needed.
 - Database: SQLite, [decision 002](docs/decisions/002-database.md) (T-21, #50).
-- Full-chain validation: T-43 (#38).
+- Full-chain validation: T-43 (#38), protocol and results in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
 - Rebuild instructions and wiring evidence: T-47 (#64).
 
 No test results are claimed by this planning update. Hardware, integration and offline behaviour must be demonstrated before their issues are closed.

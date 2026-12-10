@@ -18,10 +18,14 @@ from plantpulse import config
 log = logging.getLogger(__name__)
 
 # Physical limits of each value. Anything outside means a broken read.
+# An analog port cannot tell whether a sensor is plugged in, so a soil value
+# below SOIL_MIN_MV also counts as missing: probe unplugged or out of the
+# soil (T-38). Light has no such floor: darkness reads about 0 % and is a real
+# measurement, so an unplugged light sensor cannot be told from night.
 VALID_RANGES = {
     "temperature_c": (-40.0, 80.0),
     "humidity_pct": (0.0, 100.0),
-    "soil_moisture_raw": (0, 3300),  # mV on the 3.3 V ADC
+    "soil_moisture_raw": (config.SOIL_MIN_MV, 3300),  # mV on the 3.3 V ADC
     "light_pct": (0.0, 100.0),
 }
 
@@ -147,11 +151,23 @@ def _try_read(label, read):
         return None
 
 
+def _probe_absent(soil_mv):
+    """True for a soil reading under SOIL_MIN_MV: unplugged or out of the soil."""
+    return (
+        isinstance(soil_mv, (int, float))
+        and not isinstance(soil_mv, bool)
+        and 0 <= soil_mv < config.SOIL_MIN_MV
+    )
+
+
 def _clean(name, value):
     """Validate one value and log when it is rejected."""
     checked = validate(name, value)
     if checked is None:
-        if value is not None:
+        if name == "soil_moisture_raw" and _probe_absent(value):
+            log.warning("soil reads %r mV: probe unplugged or out of the soil, stored as missing",
+                        value)
+        elif value is not None:
             log.warning("%s value %r is out of range, stored as missing", name, value)
         return None
     if isinstance(checked, float):
