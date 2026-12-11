@@ -301,7 +301,7 @@ Settings: copy `.env.example` to `.env`; every line is optional. Secrets (the Eu
 - Soil calibration: dry 118 mV, wet 1989 mV, samples in [docs/calibration/](docs/calibration/) (T-12).
 - Forecast: Euskalmet, with Open-Meteo as fallback, [decision 001](docs/decisions/001-forecast-source.md) (T-17, #34).
 - Database: SQLite, [decision 002](docs/decisions/002-database.md) (T-21, #50).
-- Full-chain validation: T-43 (#38), protocol and results in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
+- Full-chain validation: T-43 (#38), protocol in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
 - Rebuild instructions: [run.md](run.md) (T-47, #64).
 
-An issue is closed only when its behaviour has been shown on the Pi; the results of the live tests are recorded in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
+An issue is closed only when its behaviour has been shown on the Pi. The labelled scenarios run automatically in `tests/test_full_chain.py`; the live checks on the Pi follow the protocol in [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).

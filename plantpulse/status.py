@@ -10,8 +10,10 @@ with the same calibration as the rule engine: PLANTPULSE_SOIL_DRY_MV and
 PLANTPULSE_SOIL_WET_MV in .env (see .env.example), e.g.:
     PLANTPULSE_SOIL_DRY_MV=120 PLANTPULSE_SOIL_WET_MV=1980 python3 -m plantpulse.status
 
-The rule engine (T-24) will take over publishing the state; until then this
-gives the LED bar a real state from the soil probe.
+Legacy (Sprint 1): the rule engine (T-24, service plantpulse-rules) now
+publishes the state. Do not run this with --publish while the services run,
+or it overwrites the rule engine's state. It stays for a quick soil check and
+for the tests.
 """
 import argparse
 import os

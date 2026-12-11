@@ -216,8 +216,11 @@ blinks the same bar, and Grafana shows "No valid reading". Plug it back in and
 the state recovers on its own: the bar stops blinking.
 
 **No Internet (US-06).** Disconnect the router from the Internet, but keep the
-local network up so the laptop can still reach the Pi. Everything keeps
-working; the forecast card says the forecast is not used.
+local network up so the laptop can still reach the Pi. Readings, LCD, web
+page, database and Grafana keep working. The forecast card keeps using the
+last downloaded forecast while it is less than 6 h old, then says it is
+outdated and not used. To show that at once, age the cache as in scenario S6
+of [docs/validation/full-chain-test.md](docs/validation/full-chain-test.md).
 
 ## 6. Troubleshooting
 

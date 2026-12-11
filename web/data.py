@@ -16,7 +16,6 @@ import json
 import logging
 import sqlite3
 import statistics
-import time
 from contextlib import closing
 from pathlib import Path
 
